@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+recordings/
+report_name.txt
+VALIDATION_results.json
+obuchenie/*.pkl
+*.csv
+*.pdf
+*.png
+.DS_Store
+записи/
+доклади/
+картинки/
