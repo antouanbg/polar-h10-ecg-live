@@ -158,7 +158,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val cfg = resources.configuration
+        // две колони: легнал телефон, таблет или разгънат сгъваем телефон (широк екран)
+        val land = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 600
+        val big = cfg.screenWidthDp >= 600 && cfg.screenHeightDp >= 600
         val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
 
         val head = LinearLayout(this); head.orientation = LinearLayout.HORIZONTAL
@@ -183,7 +186,7 @@ class MainActivity : Activity() {
         val p1 = pair(left); vC1 = p1.first; vC2 = p1.second
         val p2 = pair(left); vC3 = p2.first; vC4 = p2.second
 
-        ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (land) 84f else 76f))
+        ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (big) 180f else if (land) 84f else 76f))
         if (!land) right.addView(sep())
         right.addView(ecg)
         right.addView(sep())
