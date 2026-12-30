@@ -1,0 +1,142 @@
+# Мост между приложението за Android (Kotlin) и ecg_live.py - същите сметки като на компютъра.
+# Kotlin подава пробите от колана; оттук се връща състоянието за екрана като JSON и се пишат същите CSV файлове.
+import csv, datetime as dt, json, math, os, statistics, time
+import ecg_live as E
+
+VERSION = '0.1.0'
+HZ = E.HZ
+S = {}
+
+
+def _ts(epoch):
+    return dt.datetime.fromtimestamp(epoch).strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]
+
+
+def _open(path, header):
+    f = open(path, 'w', newline='', encoding='utf-8'); w = csv.writer(f); w.writerow(header); return f, w
+
+
+def start(out_dir, record):
+    """Нов запис. out_dir - папка за файловете; record - дали да се пишат файлове."""
+    stop()
+    S.clear()
+    S.update(events=[], t0=time.time(), samples=0, rr_ok=[], rr_prev=None, calm=[], irreg=False, pulse=None,
+             acc=[], acc_t=None, move=0.0, pose='', files=[], record=bool(record), gaps=0, err='')
+    S['live'] = E.LiveECG(on_event=_event)
+    if record:
+        stamp = dt.datetime.now().strftime('%Y%m%d_%H%M%S')
+        day = os.path.join(out_dir, 'записи', dt.datetime.now().strftime('%Y-%m-%d')); os.makedirs(day, exist_ok=True)
+        for key, name, header in (('f_ecg', 'ecg', ['time', 'ecg_uV']), ('f_beat', 'beats', ['time', 'rr_ms', 'beat', 'similarity']),
+                                  ('f_ev', 'events', ['time', 'event', 'detail']), ('f_acc', 'acc', ['time', 'x_mg', 'y_mg', 'z_mg', 'move_sd_mg', 'pose'])):
+            p = os.path.join(day, 'PolarH10_%s_%s.csv' % (name, stamp)); S[key] = _open(p, header); S['files'].append(p)
+    _event(time.time(), 'начало на записа', '')
+    return json.dumps(S['files'])
+
+
+def stop():
+    for key in ('f_ecg', 'f_beat', 'f_ev', 'f_acc'):
+        if key in S:
+            try: S[key][0].close()
+            except Exception: pass
+            S.pop(key, None)
+
+
+def files():
+    for key in ('f_ecg', 'f_beat', 'f_ev', 'f_acc'):
+        if key in S:
+            try: S[key][0].flush()
+            except Exception: pass
+    return json.dumps(S.get('files', []))
+
+
+def _event(t, kind, detail=''):
+    S['events'].append((t, kind, detail)); del S['events'][:-40]
+    if 'f_ev' in S:
+        S['f_ev'][1].writerow([_ts(t), kind, detail]); S['f_ev'][0].flush()
+
+
+def note(kind, detail=''):
+    """Събитие от приложението (връзка, прекъсване)."""
+    if 'live' in S: _event(time.time(), kind, detail)
+
+
+def gap():
+    if 'live' in S:
+        S['live'].gap(); S['gaps'] += 1; S['rr_ok'] = []; S['rr_prev'] = None; S['calm'] = []; S['irreg'] = False; S['pulse'] = None
+
+
+def _pulse_gate(rr):
+    """Както на компютъра: при по-ранен удар или дълга пауза не се показва число, докато не минат 3 равни удара."""
+    prev, S['rr_prev'] = S['rr_prev'], rr
+    if not S['irreg']:
+        med = statistics.median(S['rr_ok']) if len(S['rr_ok']) >= 3 else None
+        if med and (rr < 0.80 * med or rr > 1.30 * med): S['irreg'] = True; S['calm'] = []
+        else:
+            S['rr_ok'].append(rr); del S['rr_ok'][:-5]
+    else:
+        if prev and 0.85 <= rr / prev <= 1.18: S['calm'].append(rr)
+        else: S['calm'] = []
+        if len(S['calm']) >= 3: S['irreg'] = False; S['rr_ok'] = list(S['calm'])
+    if len(S['rr_ok']) >= 2: S['pulse'] = int(round(60000.0 / (sum(S['rr_ok'][-5:]) / len(S['rr_ok'][-5:]))))
+
+
+def feed(samples, t_last):
+    """ЕКГ проби в микроволти; t_last - час (сек от 1970) на последната."""
+    if 'live' not in S: return
+    x = [int(v) for v in samples]; n = len(x)
+    if not n: return
+    if 'f_ecg' in S:
+        w = S['f_ecg'][1]
+        for i, v in enumerate(x): w.writerow([_ts(t_last - (n - 1 - i) / HZ), v])
+    S['samples'] += n
+    try:
+        names = {'N': 'нормален', 'W': 'слаб', 'S': 'ранен с обичайна форма', 'X': 'неясен'}
+        for bt, rr, lab, corr in S['live'].feed(x, t_last):
+            if 'f_beat' in S: S['f_beat'][1].writerow([_ts(bt), int(round(rr)) if rr else '', names[lab], '%.2f' % corr])
+            if rr and lab != 'X' and 250 < rr < 3000: _pulse_gate(rr)
+    except Exception as ex:                                # сметките никога не бива да спират записа
+        S['err'] = '%s: %s' % (type(ex).__name__, ex)
+
+
+def feed_acc(xs, ys, zs, t_last):
+    """Акселерометър в mg (коя да е честота). Веднъж в секунда: движение (разсейване) и груба поза."""
+    if 'live' not in S: return
+    a = S['acc']
+    for x, y, z in zip(xs, ys, zs): a.append((int(x), int(y), int(z)))
+    if S['acc_t'] is None: S['acc_t'] = t_last
+    if t_last - S['acc_t'] < 1.0 or len(a) < 8: return
+    n = len(a); mx = sum(p[0] for p in a) / n; my = sum(p[1] for p in a) / n; mz = sum(p[2] for p in a) / n
+    mag = [math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]) for p in a]; mm = sum(mag) / n
+    sd = math.sqrt(sum((m - mm) ** 2 for m in mag) / n)
+    g = max(1.0, math.sqrt(mx * mx + my * my + mz * mz)); ux, uy, uz = mx / g, my / g, mz / g
+    if sd >= 60: pose = 'движение'
+    elif abs(ux) > 0.7: pose = 'изправен'
+    elif uz > 0.7: pose = 'по гръб'
+    elif uz < -0.7: pose = 'по корем'
+    elif abs(uy) > 0.7: pose = 'ляв хълбок' if uy > 0 else 'десен хълбок'
+    else: pose = 'наклонен'
+    S['move'] = sd; S['pose'] = pose; S['live'].set_motion(t_last, sd)
+    S['acc'] = []; S['acc_t'] = t_last
+    if 'f_acc' in S: S['f_acc'][1].writerow([_ts(t_last), int(round(mx)), int(round(my)), int(round(mz)), '%.1f' % sd, pose])
+
+
+def state():
+    """Всичко за екрана, като JSON."""
+    if 'live' not in S: return json.dumps({'ready': False})
+    L = S['live']; e = L.events; v = L.valid()
+    strap, lvl = L.strap_status()
+    rhythm = 'събирам образец' if v < 8 else ('лош сигнал' if L.bad_signal else (L.state or ('поредица' if L.wrun >= 3 else 'спокоен')))
+    if L.vf_on: rhythm = 'камерно мъждене?'
+    elif L.af_on: rhythm = 'предсърдно мъждене?'
+    tail = [int(q) for q in L.buf[-int(6 * HZ):]] if len(L.buf) else []
+    ev = [[dt.datetime.fromtimestamp(t).strftime('%H:%M'), k, d] for t, k, d in S['events'][-6:]][::-1]
+    w5 = L.w5.pct(); w60 = L.w60.pct()
+    out = dict(ready=True, version=VERSION, elapsed=int(time.time() - S['t0']), samples=S['samples'], record=S['record'],
+               pulse=S['pulse'], irregular=bool(S['irreg']), bad_signal=bool(L.bad_signal), rhythm=rhythm,
+               burden=round(L.pct_total(), 1), burden5=None if w5 is None else round(w5, 1), burden60=None if w60 is None else round(w60, 1),
+               bigeminy=round(L.pct_bigeminy(), 1), weak=int(L.total['W']), beats=int(v), pairs=int(e['двойка']), runs=int(e['камерна поредица']),
+               vt=int(e['камерна тахикардия'] + e['продължителна камерна тахикардия']), pauses=int(e['пауза']),
+               qtc=(int(L.iv['qtc_fridericia']) if L.iv else None), af=bool(L.af_on), vf=bool(L.vf_on),
+               strap=strap, strap_level=int(lvl), pose=S['pose'], move=round(S['move'], 0), gaps=S['gaps'], events=ev, ecg=tail, err=S['err'],
+               model=bool(E.MODEL))
+    return json.dumps(out, ensure_ascii=False)

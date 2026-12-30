@@ -1,0 +1,49 @@
+name: android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'desktop/ecg_live.py'
+      - 'desktop/pvc_model.json'
+      - 'desktop/rhythm_model.json'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Copy the shared analysis code and models from desktop/
+        run: cp desktop/ecg_live.py desktop/pvc_model.json desktop/rhythm_model.json android/app/src/main/python/
+      - name: Build debug APK
+        run: gradle -p android assembleDebug --no-daemon --stacktrace
+      - name: Rename
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk polar-h10-ecg.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: polar-h10-ecg-apk
+          path: polar-h10-ecg.apk
+      - name: Publish as the "android-latest" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: Android - latest test build
+          body: Automatic debug build of the Android app from the main branch. Test build, not a medical device.
+          prerelease: true
+          files: polar-h10-ecg.apk

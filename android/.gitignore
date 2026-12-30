@@ -1,0 +1,8 @@
+.gradle/
+build/
+app/build/
+local.properties
+# копират се от ../desktop при строене (виж .github/workflows/android.yml)
+app/src/main/python/ecg_live.py
+app/src/main/python/pvc_model.json
+app/src/main/python/rhythm_model.json

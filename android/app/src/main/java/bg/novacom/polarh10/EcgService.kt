@@ -1,0 +1,210 @@
+package bg.novacom.polarh10
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.chaquo.python.PyObject
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import com.polar.sdk.api.PolarBleApi
+import com.polar.sdk.api.PolarBleApiCallback
+import com.polar.sdk.api.PolarBleApiDefaultImpl
+import com.polar.sdk.api.model.PolarAccelerometerData
+import com.polar.sdk.api.model.PolarDeviceInfo
+import com.polar.sdk.api.model.PolarEcgData
+import com.polar.sdk.api.model.PolarSensorSetting
+import io.reactivex.rxjava3.disposables.Disposable
+
+/**
+ * Работи и при заключен екран: държи връзката с колана, подава пробите на сметките (Python, същите като на
+ * компютъра) и пази последното състояние за екрана.
+ */
+class EcgService : Service() {
+
+    companion object {
+        @Volatile var stateJson: String = "{\"ready\":false}"
+        @Volatile var conn: String = "няма връзка"
+        @Volatile var battery: Int = -1
+        @Volatile var running: Boolean = false
+        @Volatile var filesJson: String = "[]"
+        private const val CHANNEL = "ecg"
+    }
+
+    private var api: PolarBleApi? = null
+    private var ecgD: Disposable? = null
+    private var accD: Disposable? = null
+    private var autoD: Disposable? = null
+    private lateinit var thread: HandlerThread
+    private lateinit var h: Handler
+    private var bridge: PyObject? = null
+    private var wake: PowerManager.WakeLock? = null
+    private var stopped = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+        conn = "търся колана ..."
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "ЕКГ на живо", NotificationManager.IMPORTANCE_LOW))
+        val n: Notification = NotificationCompat.Builder(this, CHANNEL)
+            .setContentTitle("Polar H10 ЕКГ")
+            .setContentText("следи и записва")
+            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setOngoing(true)
+            .build()
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
+        ServiceCompat.startForeground(this, 1, n, type)
+
+        val pm = getSystemService(PowerManager::class.java)
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "polarh10:ecg").also { it.acquire() }
+
+        if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+        thread = HandlerThread("ecg-py").also { it.start() }
+        h = Handler(thread.looper)
+        val out = (getExternalFilesDir(null) ?: filesDir).absolutePath
+        h.post {
+            try {
+                val b = Python.getInstance().getModule("bridge")
+                filesJson = b.callAttr("start", out, true).toString()
+                bridge = b
+            } catch (e: Throwable) {
+                conn = "грешка в сметките: " + (e.message ?: e.toString())
+            }
+            tick()
+        }
+        setupPolar()
+    }
+
+    private fun tick() {
+        if (stopped) return
+        try {
+            val b = bridge
+            if (b != null) {
+                stateJson = b.callAttr("state").toString()
+                filesJson = b.callAttr("files").toString()
+            }
+        } catch (e: Throwable) {
+            conn = "грешка: " + (e.message ?: e.toString())
+        }
+        h.postDelayed({ tick() }, 1000)
+    }
+
+    private fun py(name: String, vararg args: Any?) {
+        h.post {
+            try {
+                bridge?.callAttr(name, *args)
+            } catch (e: Throwable) {
+                conn = "грешка: " + (e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun setupPolar() {
+        val a = PolarBleApiDefaultImpl.defaultImplementation(
+            applicationContext,
+            setOf(
+                PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING,
+                PolarBleApi.PolarBleSdkFeature.FEATURE_BATTERY_INFO,
+                PolarBleApi.PolarBleSdkFeature.FEATURE_DEVICE_INFO
+            )
+        )
+        api = a
+        a.setApiCallback(object : PolarBleApiCallback() {
+            override fun blePowerStateChanged(powered: Boolean) {
+                if (!powered) conn = "Bluetooth е изключен"
+            }
+
+            override fun deviceConnecting(polarDeviceInfo: PolarDeviceInfo) {
+                conn = "свързвам се ..."
+            }
+
+            override fun deviceConnected(polarDeviceInfo: PolarDeviceInfo) {
+                conn = "свързан " + polarDeviceInfo.deviceId
+                py("note", "връзка с колана", polarDeviceInfo.deviceId)
+            }
+
+            override fun deviceDisconnected(polarDeviceInfo: PolarDeviceInfo) {
+                conn = "прекъсната - чакам колана"
+                ecgD?.dispose(); ecgD = null
+                accD?.dispose(); accD = null
+                py("gap")
+                py("note", "прекъсване", "загубена връзка с колана")
+            }
+
+            override fun bleSdkFeatureReady(identifier: String, feature: PolarBleApi.PolarBleSdkFeature) {
+                if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) startStreams(identifier)
+            }
+
+            override fun batteryLevelReceived(identifier: String, level: Int) {
+                battery = level
+            }
+        })
+        autoD = a.autoConnectToDevice(-80, "180D", null).subscribe({}, { e: Throwable -> conn = "не намирам колана: " + (e.message ?: "") })
+    }
+
+    private fun startStreams(id: String) {
+        val a = api ?: return
+        if (ecgD == null || ecgD!!.isDisposed) {
+            ecgD = a.requestStreamSettings(id, PolarBleApi.PolarDeviceDataType.ECG)
+                .toFlowable()
+                .flatMap { s: PolarSensorSetting -> a.startEcgStreaming(id, s.maxSettings()) }
+                .subscribe(
+                    { d: PolarEcgData ->
+                        val n = d.samples.size
+                        val arr = IntArray(n)
+                        for (i in 0 until n) arr[i] = d.samples[i].voltage
+                        val t = System.currentTimeMillis() / 1000.0
+                        py("feed", arr, t)
+                    },
+                    { e: Throwable -> conn = "ЕКГ потокът спря: " + (e.message ?: ""); ecgD = null },
+                    { }
+                )
+        }
+        if (accD == null || accD!!.isDisposed) {
+            accD = a.requestStreamSettings(id, PolarBleApi.PolarDeviceDataType.ACC)
+                .toFlowable()
+                .flatMap { s: PolarSensorSetting -> a.startAccStreaming(id, s.maxSettings()) }
+                .subscribe(
+                    { d: PolarAccelerometerData ->
+                        val n = d.samples.size
+                        val xs = IntArray(n); val ys = IntArray(n); val zs = IntArray(n)
+                        for (i in 0 until n) { xs[i] = d.samples[i].x; ys[i] = d.samples[i].y; zs[i] = d.samples[i].z }
+                        val t = System.currentTimeMillis() / 1000.0
+                        py("feed_acc", xs, ys, zs, t)
+                    },
+                    { _: Throwable -> accD = null },
+                    { }
+                )
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+
+    override fun onDestroy() {
+        stopped = true
+        running = false
+        conn = "спрян"
+        try { ecgD?.dispose(); accD?.dispose(); autoD?.dispose() } catch (_: Throwable) { }
+        try { api?.shutDown() } catch (_: Throwable) { }
+        try {
+            h.post {
+                try { bridge?.callAttr("stop") } catch (_: Throwable) { }
+                thread.quitSafely()
+            }
+        } catch (_: Throwable) { }
+        try { wake?.release() } catch (_: Throwable) { }
+        super.onDestroy()
+    }
+}
