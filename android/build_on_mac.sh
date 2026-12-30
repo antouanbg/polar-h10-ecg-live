@@ -46,12 +46,7 @@ fi
 if [ ! -x "$W/python/bin/python3.10" ]; then
   echo "Свалям Python 3.10 ..."
   T=x86_64-apple-darwin; [ "$ARCH" = "arm64" ] && T=aarch64-apple-darwin
-  URL=$(curl -fsSL "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest" | /usr/bin/python3 -c "
-import sys, json
-d = json.load(sys.stdin)
-c = [a['browser_download_url'] for a in d.get('assets', []) if 'cpython-3.10.' in a['name'] and a['name'].endswith('$T-install_only.tar.gz')]
-print(c[0] if c else '')")
-  [ -n "$URL" ] || fail "не намерих Python 3.10 за сваляне"
+  URL="https://github.com/astral-sh/python-build-standalone/releases/download/20250317/cpython-3.10.16%2B20250317-$T-install_only.tar.gz"
   echo "  $URL"
   curl -fL --retry 3 -o "$W/python.tgz" "$URL" || fail "Python не се свали"
   rm -rf "$W/python"; tar -xzf "$W/python.tgz" -C "$W" || fail "Python не се разархивира"; rm -f "$W/python.tgz"
