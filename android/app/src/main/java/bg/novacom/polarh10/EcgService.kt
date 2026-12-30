@@ -3,7 +3,14 @@ package bg.novacom.polarh10
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.annotation.SuppressLint
 import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -36,6 +43,7 @@ class EcgService : Service() {
         @Volatile var stateJson: String = "{\"ready\":false}"
         @Volatile var conn: String = "няма връзка"
         @Volatile var battery: Int = -1
+        @Volatile var batteryAt: String = ""                 // час на последното отчитане на батерията
         @Volatile var running: Boolean = false
         @Volatile var filesJson: String = "[]"
         @Volatile var eventsJson: String = "[]"
@@ -54,6 +62,10 @@ class EcgService : Service() {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var liveId: String? = null
     @Volatile private var gotEcg = false
+    @Volatile private var addr: String? = null
+    private var batGatt: BluetoothGatt? = null
+    private val BAS = java.util.UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
+    private val LVL = java.util.UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -90,6 +102,7 @@ class EcgService : Service() {
             tick()
         }
         setupPolar()
+        main.postDelayed({ readBattery() }, 2 * 60 * 1000L)
     }
 
     private fun tick() {
@@ -138,6 +151,7 @@ class EcgService : Service() {
 
             override fun deviceConnected(polarDeviceInfo: PolarDeviceInfo) {
                 conn = "свързан " + polarDeviceInfo.deviceId
+                addr = polarDeviceInfo.address
                 py("note", "връзка с колана", polarDeviceInfo.deviceId)
             }
 
@@ -155,7 +169,7 @@ class EcgService : Service() {
             }
 
             override fun batteryLevelReceived(identifier: String, level: Int) {
-                battery = level
+                setBattery(level)
             }
         })
         autoD = a.autoConnectToDevice(-80, "180D", null).subscribe({}, { e: Throwable -> conn = "не намирам колана: " + (e.message ?: "") })
@@ -204,6 +218,59 @@ class EcgService : Service() {
         }
     }
 
+    private fun setBattery(level: Int) {
+        if (level < 0 || level > 100) return
+        battery = level
+        batteryAt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+    }
+
+    /**
+     * Коланът праща нивото на батерията само при свързване. Затова на всеки 10 минути го питам наново:
+     * кратко четене на стандартната характеристика за батерия (0x2A19) през същата връзка. ЕКГ потокът не се пипа;
+     * при каквато и да е грешка четенето просто се пропуска.
+     */
+    @SuppressLint("MissingPermission")
+    private fun readBattery() {
+        if (stopped) return
+        main.postDelayed({ readBattery() }, 10 * 60 * 1000L)
+        val a = addr ?: return
+        if (liveId == null) return
+        try {
+            try { batGatt?.close() } catch (_: Throwable) { }
+            val dev = getSystemService(BluetoothManager::class.java).adapter.getRemoteDevice(a)
+            batGatt = dev.connectGatt(this, false, object : BluetoothGattCallback() {
+                override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+                    try {
+                        if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) g.discoverServices() else g.close()
+                    } catch (_: Throwable) { }
+                }
+
+                override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+                    try {
+                        val c = g.getService(BAS)?.getCharacteristic(LVL)
+                        if (c == null || !g.readCharacteristic(c)) g.close()
+                    } catch (_: Throwable) { }
+                }
+
+                @Deprecated("стария вид, за Android под 13")
+                override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+                    try {
+                        @Suppress("DEPRECATION") val v = c.value
+                        if (status == BluetoothGatt.GATT_SUCCESS && v != null && v.isNotEmpty()) setBattery(v[0].toInt() and 0xFF)
+                        g.close()
+                    } catch (_: Throwable) { }
+                }
+
+                override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
+                    try {
+                        if (status == BluetoothGatt.GATT_SUCCESS && value.isNotEmpty()) setBattery(value[0].toInt() and 0xFF)
+                        g.close()
+                    } catch (_: Throwable) { }
+                }
+            }, BluetoothDevice.TRANSPORT_LE)
+        } catch (_: Throwable) { }
+    }
+
     /** Потокът не тръгна (например коланът още предава на друго устройство): нов опит след няколко секунди. */
     private fun retryLater() {
         main.postDelayed({
@@ -219,6 +286,7 @@ class EcgService : Service() {
         running = false
         conn = "спрян"
         try { ecgD?.dispose(); accD?.dispose(); autoD?.dispose() } catch (_: Throwable) { }
+        try { batGatt?.close() } catch (_: Throwable) { }
         try { api?.shutDown() } catch (_: Throwable) { }
         try {
             h.post {

@@ -296,7 +296,7 @@ class MainActivity : Activity() {
         if (page == "events") { refreshEvents(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
         val o = try { JSONObject(EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
-        val bat = if (EcgService.battery >= 0) " · БАТ. " + EcgService.battery + "%" else ""
+        val bat = if (EcgService.battery >= 0) " · БАТ. " + EcgService.battery + "%" + (if (EcgService.batteryAt.isNotEmpty()) " (" + EcgService.batteryAt + ")" else "") else ""
         vConn.text = (EcgService.conn + bat).uppercase()
         vConn.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {

@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.2.1'
+VERSION = '0.3.0'
 HZ = E.HZ
 S = {}
 
