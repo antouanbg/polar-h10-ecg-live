@@ -176,7 +176,7 @@ class EcgService : Service() {
                     },
                     { e: Throwable ->
                         val m = e.message ?: ""
-                        conn = if (m.contains("ALREADY_IN_STATE")) "коланът предава на друго устройство - спри програмата на компютъра"
+                        conn = if (m.contains("ALREADY_IN_STATE")) "коланът е зает: друго устройство или приложение взима ЕКГ (компютър, Polar Flow) - спри го там"
                                else "ЕКГ потокът спря - опитвам пак"
                         ecgD = null; gotEcg = false
                         retryLater()

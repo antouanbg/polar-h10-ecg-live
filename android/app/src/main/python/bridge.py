@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.1.1'
+VERSION = '0.1.2'
 HZ = E.HZ
 S = {}
 
@@ -131,7 +131,9 @@ def state():
     tail = [int(q) for q in L.buf[-int(6 * HZ):]] if len(L.buf) else []
     ev = [[dt.datetime.fromtimestamp(t).strftime('%H:%M'), k, d] for t, k, d in S['events'][-6:]][::-1]
     w5 = L.w5.pct(); w60 = L.w60.pct()
-    out = dict(ready=True, version=VERSION, elapsed=int(time.time() - S['t0']), samples=S['samples'], record=S['record'],
+    try: size = os.path.getsize(S['files'][0]) if S.get('files') else 0
+    except Exception: size = 0
+    out = dict(ready=True, version=VERSION, bytes=size, elapsed=int(time.time() - S['t0']), samples=S['samples'], record=S['record'],
                pulse=S['pulse'], irregular=bool(S['irreg']), bad_signal=bool(L.bad_signal), rhythm=rhythm,
                burden=round(L.pct_total(), 1), burden5=None if w5 is None else round(w5, 1), burden60=None if w60 is None else round(w60, 1),
                bigeminy=round(L.pct_bigeminy(), 1), weak=int(L.total['W']), beats=int(v), pairs=int(e['двойка']), runs=int(e['камерна поредица']),

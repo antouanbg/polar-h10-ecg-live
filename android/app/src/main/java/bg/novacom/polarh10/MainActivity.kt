@@ -16,6 +16,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.net.Uri
+import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -93,6 +96,18 @@ class MainActivity : Activity() {
 
     private fun startEcg() {
         if (!EcgService.running) ContextCompat.startForegroundService(this, Intent(this, EcgService::class.java))
+        askBattery()
+    }
+
+    /** За запис цяла нощ: телефонът не бива да приспива приложението. Пита се веднъж на пускане. */
+    private fun askBattery() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                startActivity(i)
+            }
+        } catch (_: Throwable) { }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -234,11 +249,11 @@ class MainActivity : Activity() {
         vConn.text = (EcgService.conn + bat).uppercase()
         vConn.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.1.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.1.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
-        vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d%s", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, if (o.optBoolean("model")) "" else " · БЕЗ МОДЕЛ")
+        vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB%s", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0, if (o.optBoolean("model")) "" else " · БЕЗ МОДЕЛ")
         if (err.isNotEmpty()) { vVer.text = "ГРЕШКА В СМЕТКИТЕ: $err"; vVer.setTextColor(RED) } else vVer.setTextColor(DIM)
         val lvl = o.optInt("strap_level")
         vStrap.text = o.optString("strap").uppercase(); vStrap.setTextColor(if (lvl == 0) G else if (lvl == 1) Y else RED)
@@ -294,24 +309,32 @@ class MainActivity : Activity() {
 
     /** Събира файловете на текущия запис в един ZIP и го подава за споделяне (Viber, Drive, поща). */
     private fun share() {
-        try {
-            val list = JSONArray(EcgService.filesJson)
-            if (list.length() == 0) { Toast.makeText(this, "Още няма запис.", Toast.LENGTH_SHORT).show(); return }
-            val dir = getExternalFilesDir(null) ?: filesDir
-            val zip = File(dir, "PolarH10_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".zip")
-            ZipOutputStream(FileOutputStream(zip)).use { z ->
-                for (i in 0 until list.length()) {
-                    val f = File(list.optString(i)); if (!f.exists()) continue
-                    z.putNextEntry(ZipEntry(f.name)); FileInputStream(f).use { it.copyTo(z) }; z.closeEntry()
+        val list = try { JSONArray(EcgService.filesJson) } catch (_: Throwable) { JSONArray() }
+        if (list.length() == 0) { Toast.makeText(this, "Още няма запис.", Toast.LENGTH_SHORT).show(); return }
+        Toast.makeText(this, "Подготвям файла ... (при дълъг запис отнема до минута)", Toast.LENGTH_LONG).show()
+        val dir = getExternalFilesDir(null) ?: filesDir
+        val zip = File(dir, "PolarH10_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".zip")
+        Thread {
+            try {
+                for (old in dir.listFiles { f -> f.name.startsWith("PolarH10_") && f.name.endsWith(".zip") } ?: arrayOf()) old.delete()
+                ZipOutputStream(FileOutputStream(zip)).use { z ->
+                    for (i in 0 until list.length()) {
+                        val f = File(list.optString(i)); if (!f.exists()) continue
+                        z.putNextEntry(ZipEntry(f.name)); FileInputStream(f).use { it.copyTo(z) }; z.closeEntry()
+                    }
                 }
+                ui.post {
+                    try {
+                        val uri = FileProvider.getUriForFile(this, "bg.novacom.polarh10.files", zip)
+                        val send = Intent(Intent.ACTION_SEND); send.type = "application/zip"
+                        send.putExtra(Intent.EXTRA_STREAM, uri); send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        startActivity(Intent.createChooser(send, "Изпрати записа"))
+                    } catch (e: Throwable) { Toast.makeText(this, "Не успях да изпратя файла: " + e.message, Toast.LENGTH_LONG).show() }
+                }
+            } catch (e: Throwable) {
+                ui.post { Toast.makeText(this, "Не успях да подготвя файла: " + e.message, Toast.LENGTH_LONG).show() }
             }
-            val uri = FileProvider.getUriForFile(this, "bg.novacom.polarh10.files", zip)
-            val send = Intent(Intent.ACTION_SEND); send.type = "application/zip"
-            send.putExtra(Intent.EXTRA_STREAM, uri); send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            startActivity(Intent.createChooser(send, "Изпрати записа"))
-        } catch (e: Throwable) {
-            Toast.makeText(this, "Не успях да подготвя файла: " + e.message, Toast.LENGTH_LONG).show()
-        }
+        }.start()
     }
 }
 
