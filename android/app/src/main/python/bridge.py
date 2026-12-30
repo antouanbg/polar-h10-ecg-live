@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.2.0'
+VERSION = '0.2.1'
 HZ = E.HZ
 S = {}
 
@@ -82,7 +82,7 @@ def note(kind, detail=''):
 
 def gap():
     if 'live' in S:
-        S['live'].gap(); S['gaps'] += 1; S['rr_ok'] = []; S['rr_prev'] = None; S['calm'] = []; S['irreg'] = False; S['pulse'] = None
+        S['live'].gap(); S['gaps'] += 1; S['t_last'] = None; S['rr_ok'] = []; S['rr_prev'] = None; S['calm'] = []; S['irreg'] = False; S['pulse'] = None
 
 
 def _pulse_gate(rr):
@@ -105,6 +105,12 @@ def feed(samples, t_last):
     if 'live' not in S: return
     x = [int(v) for v in samples]; n = len(x)
     if not n: return
+    # Часът на пристигане на пакета трепти с десетки милисекунди. Пробите са равномерни (130 в секунда), затова
+    # времето върви по техния брой и само леко се придърпва към часовника; при прекъсване започва наново.
+    prev = S.get('t_last'); exp = None if prev is None else prev + n / HZ
+    if exp is None or abs(t_last - exp) > 1.0: t = t_last
+    else: t = exp + max(-0.003, min(0.003, 0.02 * (t_last - exp)))
+    S['t_last'] = t_last = t
     if 'f_ecg' in S:
         w = S['f_ecg'][1]
         for i, v in enumerate(x): w.writerow([_ts(t_last - (n - 1 - i) / HZ), v])
