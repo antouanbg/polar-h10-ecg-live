@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.1.2'
+VERSION = '0.2.0'
 HZ = E.HZ
 S = {}
 
@@ -21,7 +21,7 @@ def start(out_dir, record):
     stop()
     S.clear()
     S.update(events=[], t0=time.time(), samples=0, rr_ok=[], rr_prev=None, calm=[], irreg=False, pulse=None,
-             acc=[], acc_t=None, move=0.0, pose='', files=[], record=bool(record), gaps=0, err='')
+             acc=[], acc_t=None, move=0.0, pose='', files=[], record=bool(record), gaps=0, err='', hr=[], hw=[], hb=None)
     S['live'] = E.LiveECG(on_event=_event)
     if record:
         stamp = dt.datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -50,9 +50,29 @@ def files():
 
 
 def _event(t, kind, detail=''):
-    S['events'].append((t, kind, detail)); del S['events'][:-40]
+    S['events'].append((t, kind, detail)); del S['events'][:-400]
     if 'f_ev' in S:
         S['f_ev'][1].writerow([_ts(t), kind, detail]); S['f_ev'][0].flush()
+
+
+def events_all():
+    """Всички събития от записа, най-новите първи - за страницата със събитията."""
+    return json.dumps([[dt.datetime.fromtimestamp(t).strftime('%H:%M:%S'), k, d] for t, k, d in S.get('events', [])][::-1], ensure_ascii=False)
+
+
+HR_STEP = 10.0
+
+
+def _hr_point(t, rr, lab):
+    """Пулс във времето: по една точка на 10 секунди - среден пулс от всички удари в интервала и брой слаби."""
+    b = S['hb']
+    if b is None or t - b[0] > 1800: S['hb'] = b = [t, 0, 0.0, 0]
+    while t - b[0] >= HR_STEP:
+        S['hr'].append(int(round(60000.0 * b[1] / b[2])) if (b[1] >= 2 and b[2] > 0) else 0); S['hw'].append(b[3])
+        S['hb'] = b = [b[0] + HR_STEP, 0, 0.0, 0]
+        if len(S['hr']) > 6000: del S['hr'][:1000]; del S['hw'][:1000]
+    if rr and lab != 'X' and 250 < rr < 3000: b[1] += 1; b[2] += rr
+    if lab == 'W': b[3] += 1
 
 
 def note(kind, detail=''):
@@ -94,6 +114,7 @@ def feed(samples, t_last):
         for bt, rr, lab, corr in S['live'].feed(x, t_last):
             if 'f_beat' in S: S['f_beat'][1].writerow([_ts(bt), int(round(rr)) if rr else '', names[lab], '%.2f' % corr])
             if rr and lab != 'X' and 250 < rr < 3000: _pulse_gate(rr)
+            _hr_point(bt, rr, lab)
     except Exception as ex:                                # сметките никога не бива да спират записа
         S['err'] = '%s: %s' % (type(ex).__name__, ex)
 
@@ -140,5 +161,5 @@ def state():
                vt=int(e['камерна тахикардия'] + e['продължителна камерна тахикардия']), pauses=int(e['пауза']),
                qtc=(int(L.iv['qtc_fridericia']) if L.iv else None), af=bool(L.af_on), vf=bool(L.vf_on),
                strap=strap, strap_level=int(lvl), pose=S['pose'], move=round(S['move'], 0), gaps=S['gaps'], events=ev, ecg=tail, err=S['err'],
-               model=bool(E.MODEL))
+               model=bool(E.MODEL), hr=S['hr'], hw=S['hw'], hr_step=int(HR_STEP))
     return json.dumps(out, ensure_ascii=False)

@@ -38,6 +38,7 @@ class EcgService : Service() {
         @Volatile var battery: Int = -1
         @Volatile var running: Boolean = false
         @Volatile var filesJson: String = "[]"
+        @Volatile var eventsJson: String = "[]"
         private const val CHANNEL = "ecg"
     }
 
@@ -98,6 +99,7 @@ class EcgService : Service() {
             if (b != null) {
                 stateJson = b.callAttr("state").toString()
                 filesJson = b.callAttr("files").toString()
+                eventsJson = b.callAttr("events_all").toString()
             }
         } catch (e: Throwable) {
             conn = "грешка: " + (e.message ?: e.toString())

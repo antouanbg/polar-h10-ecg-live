@@ -12,20 +12,22 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.net.Uri
 import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -51,9 +53,13 @@ class MainActivity : Activity() {
     private val Y = 0xFFFFD21F.toInt()
     private val RED = 0xFFFF5A4F.toInt()
     private val BG = 0xFF020A02.toInt()
+    private val MATCH = LinearLayout.LayoutParams.MATCH_PARENT
+    private val WRAP = LinearLayout.LayoutParams.WRAP_CONTENT
 
     private lateinit var font: Typeface
     private val ui = Handler(Looper.getMainLooper())
+    private var page = "main"
+    private var shownEvents = ""
 
     private lateinit var vTime: TextView
     private lateinit var vVer: TextView
@@ -68,9 +74,11 @@ class MainActivity : Activity() {
     private lateinit var vC2: TextView
     private lateinit var vC3: TextView
     private lateinit var vC4: TextView
+    private lateinit var vLast: TextView
     private lateinit var vEvents: TextView
     private lateinit var vStop: TextView
     private lateinit var ecg: EcgView
+    private lateinit var pulse: PulseView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -99,13 +107,12 @@ class MainActivity : Activity() {
         askBattery()
     }
 
-    /** За запис цяла нощ: телефонът не бива да приспива приложението. Пита се веднъж на пускане. */
+    /** За запис цяла нощ: телефонът не бива да приспива приложението. Пита се, докато не е разрешено. */
     private fun askBattery() {
         try {
             val pm = getSystemService(PowerManager::class.java)
             if (!pm.isIgnoringBatteryOptimizations(packageName)) {
-                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
-                startActivity(i)
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             }
         } catch (_: Throwable) { }
     }
@@ -115,6 +122,13 @@ class MainActivity : Activity() {
         buildUi()
         refresh()
     }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (page != "main") show("main") else super.onBackPressed()
+    }
+
+    private fun show(p: String) { page = p; shownEvents = ""; buildUi(); refresh() }
 
     override fun onResume() { super.onResume(); ui.post(loop) }
     override fun onPause() { super.onPause(); ui.removeCallbacks(loop) }
@@ -126,10 +140,11 @@ class MainActivity : Activity() {
     // ---------- изграждане на екрана ----------
     private fun dp(v: Float): Int = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
 
-    private fun tv(text: String, sp: Float, color: Int): TextView {
+    /** Размерите са в dp (не следват увеличения шрифт на телефона), за да не се разместват редовете. */
+    private fun tv(text: String, size: Float, color: Int): TextView {
         val t = TextView(this)
         t.text = text; t.setTextColor(color); t.typeface = font
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp); t.letterSpacing = 0.05f; t.includeFontPadding = false
+        t.setTextSize(TypedValue.COMPLEX_UNIT_DIP, size); t.letterSpacing = 0.05f; t.includeFontPadding = false
         return t
     }
 
@@ -139,30 +154,32 @@ class MainActivity : Activity() {
             override fun onDraw(c: Canvas) { c.drawLine(0f, height / 2f, width.toFloat(), height / 2f, p) }
         }
         v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        v.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(11f))
+        v.layoutParams = LinearLayout.LayoutParams(MATCH, dp(11f))
         return v
     }
 
-    private fun row(parent: LinearLayout, label: String, sp: Float = 19f): TextView {
+    private fun row(parent: LinearLayout, label: String, size: Float = 20f): TextView {
         val r = LinearLayout(this); r.orientation = LinearLayout.HORIZONTAL; r.gravity = Gravity.BOTTOM
-        val l = tv(label, 19f, DIM); l.layoutParams = LinearLayout.LayoutParams(dp(74f), LinearLayout.LayoutParams.WRAP_CONTENT)
-        val v = tv("-", sp, G); v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val l = tv(label, 20f, DIM); l.layoutParams = LinearLayout.LayoutParams(dp(76f), WRAP)
+        val v = tv("-", size, G); v.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
         r.addView(l); r.addView(v); parent.addView(r)
         return v
     }
 
     private fun pair(parent: LinearLayout): Pair<TextView, TextView> {
         val r = LinearLayout(this); r.orientation = LinearLayout.HORIZONTAL
-        val a = tv("", 19f, G); a.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        val b = tv("", 19f, G); b.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val a = tv("", 20f, G); a.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f); a.maxLines = 1
+        val b = tv("", 20f, G); b.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f); b.maxLines = 1
         r.addView(a); r.addView(b); parent.addView(r)
         return Pair(a, b)
     }
 
     private fun button(text: String, onClick: () -> Unit): TextView {
-        val b = tv(text, 21f, G); b.gravity = Gravity.CENTER
+        val b = tv(text, 19f, G); b.gravity = Gravity.CENTER; b.maxLines = 1
+        b.setAutoSizeTextTypeUniformWithConfiguration(11, 19, 1, TypedValue.COMPLEX_UNIT_DIP)
         val bgd = GradientDrawable(); bgd.setColor(BG); bgd.setStroke(dp(1f), G); b.background = bgd
-        val lp = LinearLayout.LayoutParams(0, dp(48f), 1f); lp.marginEnd = dp(6f); lp.topMargin = dp(6f); b.layoutParams = lp; b.maxLines = 1
+        b.setPadding(dp(4f), 0, dp(4f), 0)
+        val lp = LinearLayout.LayoutParams(0, dp(48f), 1f); lp.marginEnd = dp(6f); lp.topMargin = dp(6f); b.layoutParams = lp
         b.isClickable = true; b.setOnClickListener { onClick() }
         return b
     }
@@ -172,18 +189,26 @@ class MainActivity : Activity() {
         return c
     }
 
+    private fun header(root: LinearLayout, title: String) {
+        val head = LinearLayout(this); head.orientation = LinearLayout.HORIZONTAL
+        val t = tv(title, 20f, G); t.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        vTime = tv("", 20f, G)
+        head.addView(t); head.addView(vTime); root.addView(head)
+    }
+
     private fun buildUi() {
+        if (page == "events") buildEvents() else buildMain()
+    }
+
+    private fun buildMain() {
         val cfg = resources.configuration
         // две колони: легнал телефон, таблет или разгънат сгъваем телефон (широк екран)
         val land = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 600
         val big = cfg.screenWidthDp >= 600 && cfg.screenHeightDp >= 600
         val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
 
-        val head = LinearLayout(this); head.orientation = LinearLayout.HORIZONTAL
-        val title = tv("POLAR H10 ЕКГ", 19f, G); title.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        vTime = tv("", 19f, G)
-        head.addView(title); head.addView(vTime); root.addView(head)
-        vVer = tv("", 17f, DIM); root.addView(vVer)
+        header(root, "POLAR H10 ЕКГ")
+        vVer = tv("", 17f, DIM); vVer.maxLines = 2; root.addView(vVer)
         root.addView(sep())
 
         val left = column(); val right = column()
@@ -191,65 +216,91 @@ class MainActivity : Activity() {
         vConn = row(left, "ВРЪЗКА"); vStrap = row(left, "КОЛАН"); vPose = row(left, "ПОЗА")
         vConn.maxLines = 3; vStrap.maxLines = 2
         left.addView(sep())
-        vPulse = row(left, "ПУЛС", 38f); vRhythm = row(left, "РИТЪМ")
+        vPulse = row(left, "ПУЛС", 40f); vRhythm = row(left, "РИТЪМ")
         left.addView(sep())
         val br = LinearLayout(this); br.orientation = LinearLayout.HORIZONTAL; br.gravity = Gravity.BOTTOM
-        val bl = tv("ТОВАР", 19f, DIM); bl.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        vBurden = tv("- %", 64f, G); vBurden.gravity = Gravity.END
+        val bl = tv("ТОВАР", 20f, DIM); bl.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        vBurden = tv("- %", 66f, G); vBurden.gravity = Gravity.END
         br.addView(bl); br.addView(vBurden); left.addView(br)
-        vSub = tv("", 17f, G); left.addView(vSub)
+        vSub = tv("", 18f, G); vSub.maxLines = 1; left.addView(vSub)
         left.addView(sep())
         val p1 = pair(left); vC1 = p1.first; vC2 = p1.second
         val p2 = pair(left); vC3 = p2.first; vC4 = p2.second
 
-        ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (big) 180f else if (land) 84f else 76f))
+        ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 170f else if (land) 80f else 70f))
         if (!land) right.addView(sep())
         right.addView(ecg)
         right.addView(sep())
-        right.addView(tv("СЪБИТИЯ", 19f, DIM))
-        vEvents = tv("", 17f, G); vEvents.minLines = 3
-        vEvents.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        right.addView(vEvents)
+        right.addView(tv("ПУЛС ВЪВ ВРЕМЕТО (УДАРА В МИНУТА)", 17f, DIM))
+        pulse = PulseView(this, G, DIM, Y, font, dp(1f).toFloat())
+        pulse.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 220f else 120f), 1f)
+        right.addView(pulse)
+        right.addView(sep())
+        vLast = tv("", 18f, G); vLast.maxLines = 1; vLast.ellipsize = TextUtils.TruncateAt.END
+        right.addView(vLast)
 
         val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
         vStop = button("[ СТОП ]") { toggle() }
         btns.addView(vStop)
+        btns.addView(button("[ СЪБИТИЯ ]") { show("events") })
         btns.addView(button("[ ЗАПИСИ ]") { share() })
-        btns.addView(button("[ НАСТР. ]") { Toast.makeText(this, "Настройките за тревоги идват в следващата версия. Въпроси: support@novacom.bg", Toast.LENGTH_LONG).show() })
         right.addView(btns)
-        val foot = tv("ПОРЪЧКИ И ВЪПРОСИ: support@novacom.bg", 15f, DIM); foot.gravity = Gravity.CENTER; foot.setPadding(0, dp(6f), 0, 0)
+        val foot = tv("ВЪПРОСИ: support@novacom.bg", 15f, DIM); foot.gravity = Gravity.CENTER; foot.maxLines = 1; foot.setPadding(0, dp(6f), 0, 0)
         right.addView(foot)
 
         if (land) {
             val body = LinearLayout(this); body.orientation = LinearLayout.HORIZONTAL
-            left.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).also { it.marginEnd = dp(18f) }
-            right.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            left.layoutParams = LinearLayout.LayoutParams(0, MATCH, 1f).also { it.marginEnd = dp(18f) }
+            right.layoutParams = LinearLayout.LayoutParams(0, MATCH, 1f)
             body.addView(left); body.addView(right)
-            body.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            body.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
             root.addView(body)
         } else {
-            left.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            right.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            left.layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
+            right.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
             root.addView(left); root.addView(right)
         }
         // ако съдържанието не се побира (малък екран, дълъг надпис) - целият екран се плъзга, вместо да се реже
         val outer = ScrollView(this); outer.isFillViewport = true; outer.setBackgroundColor(BG)
-        outer.addView(root, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
+        outer.addView(root, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         setContentView(outer)
     }
 
+    /** Отделна страница с всички събития от записа, най-новите отгоре; плъзга се. */
+    private fun buildEvents() {
+        val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+        header(root, "СЪБИТИЯ")
+        root.addView(sep())
+        vEvents = tv("", 20f, G); vEvents.setLineSpacing(dp(3f).toFloat(), 1f)
+        val sc = ScrollView(this); sc.addView(vEvents)
+        sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+        root.addView(sc)
+        root.addView(sep())
+        val legend = tv("ЗЕЛЕНО СПОКОЙНО · ЖЪЛТО ВНИМАНИЕ · ЧЕРВЕНО ЗА ЛЕКАРЯ", 15f, DIM); legend.gravity = Gravity.CENTER
+        root.addView(legend)
+        val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+        btns.addView(button("[ НАЗАД ]") { show("main") })
+        root.addView(btns)
+        setContentView(root)
+    }
+
     // ---------- показване ----------
-    private fun pc(o: JSONObject, k: String): String = if (o.isNull(k)) "-" else String.format(Locale("bg"), "%.1f", o.optDouble(k)).replace('.', ',') + "%"
+    private fun pc(o: JSONObject, k: String): String = if (o.isNull(k)) "-" else String.format(Locale.US, "%.1f", o.optDouble(k)).replace('.', ',') + "%"
+
+    private val redKinds = listOf("камерна тахикардия", "продължителна камерна тахикардия", "пауза", "дълъг QTc", "неравен ритъм", "предсърдно мъждене", "камерно мъждене", "лош сигнал", "прекъсване")
+    private val calmKinds = listOf("начало на записа", "връзка с колана", "сигналът се върна", "поправка")
+    private fun colorOf(kind: String): Int = if (kind in redKinds) RED else if (kind in calmKinds) G else Y
 
     private fun refresh() {
         vTime.text = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        if (page == "events") { refreshEvents(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
         val o = try { JSONObject(EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
         val bat = if (EcgService.battery >= 0) " · БАТ. " + EcgService.battery + "%" else ""
         vConn.text = (EcgService.conn + bat).uppercase()
         vConn.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.1.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.2.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -260,44 +311,60 @@ class MainActivity : Activity() {
         val pose = o.optString("pose")
         vPose.text = if (pose.isEmpty()) "-" else pose.uppercase()
         val bad = o.optBoolean("bad_signal")
-        if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f); vPulse.setTextColor(Y) }
-        else if (o.optBoolean("irregular")) { vPulse.text = "● НЕРАВНОМЕРЕН ИМПУЛС"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f); vPulse.setTextColor(RED) }
+        if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f); vPulse.setTextColor(Y) }
+        else if (o.optBoolean("irregular")) { vPulse.text = "● НЕРАВНОМЕРЕН ИМПУЛС"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f); vPulse.setTextColor(RED) }
         else {
             vPulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
-            vPulse.setTextSize(TypedValue.COMPLEX_UNIT_SP, 38f)
+            vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f)
             val p = o.optInt("pulse", 60); vPulse.setTextColor(if (p in 50..100) G else Y)
         }
         val rh = o.optString("rhythm")
         vRhythm.text = rh.uppercase()
         vRhythm.setTextColor(if (rh == "спокоен") G else if (rh.contains("мъждене") || rh == "лош сигнал") RED else Y)
         val b5 = if (o.isNull("burden5")) 0.0 else o.optDouble("burden5")
-        vBurden.text = String.format(Locale("bg"), "%.1f", o.optDouble("burden", 0.0)).replace('.', ',') + " %"
+        vBurden.text = String.format(Locale.US, "%.1f", o.optDouble("burden", 0.0)).replace('.', ',') + " %"
         vBurden.setTextColor(if (o.optDouble("burden", 0.0) >= 10.0 || b5 >= 20.0) Y else G)
-        vSub.text = "5 МИН " + pc(o, "burden5") + "    1 Ч " + pc(o, "burden60") + "    БИГЕМ. " + pc(o, "bigeminy")
+        vSub.text = "5 МИН " + pc(o, "burden5") + "   1 Ч " + pc(o, "burden60") + "   БИГЕМ. " + pc(o, "bigeminy")
         vC1.text = "СЛАБИ УДАРИ " + o.optInt("weak"); vC2.text = "ВСИЧКИ " + o.optInt("beats")
         val vt = o.optInt("vt"); val runs = o.optInt("runs"); val pairs = o.optInt("pairs")
         vC3.text = "ДВОЙКИ $pairs СЕРИИ $runs"; vC3.setTextColor(if (runs > 0) Y else G)
         vC4.text = "КТ $vt · QTC " + (if (o.isNull("qtc")) "-" else o.optInt("qtc").toString())
         vC4.setTextColor(if (vt > 0) RED else G)
 
-        val ev = o.optJSONArray("events") ?: JSONArray()
-        val sb = SpannableStringBuilder()
-        val red = listOf("камерна тахикардия", "продължителна камерна тахикардия", "пауза", "дълъг QTc", "неравен ритъм", "предсърдно мъждене", "камерно мъждене", "лош сигнал")
-        val calm = listOf("начало на записа", "връзка с колана", "сигналът се върна", "поправка")
-        for (i in 0 until ev.length()) {
-            val e = ev.optJSONArray(i) ?: continue
-            val kind = e.optString(1); val det = e.optString(2)
-            val line = (e.optString(0) + " " + kind + (if (det.isNotEmpty()) " – $det" else "")).uppercase() + "\n"
-            val s = sb.length; sb.append(line)
-            sb.setSpan(ForegroundColorSpan(if (kind in red) RED else if (kind in calm) G else Y), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        vEvents.text = sb
+        val ev = o.optJSONArray("events")
+        val e0 = if (ev != null && ev.length() > 0) ev.optJSONArray(0) else null
+        if (e0 != null) {
+            vLast.text = ("ПОСЛЕДНО: " + e0.optString(0) + " " + e0.optString(1)).uppercase(); vLast.setTextColor(colorOf(e0.optString(1)))
+        } else vLast.text = ""
 
         val arr = o.optJSONArray("ecg")
         if (arr != null && arr.length() > 10) {
             val d = IntArray(arr.length()); for (i in 0 until arr.length()) d[i] = arr.optInt(i)
             ecg.set(d)
         }
+        val hr = o.optJSONArray("hr"); val hw = o.optJSONArray("hw")
+        if (hr != null && hw != null) {
+            val a = IntArray(hr.length()); for (i in 0 until hr.length()) a[i] = hr.optInt(i)
+            val b = IntArray(hw.length()); for (i in 0 until hw.length()) b[i] = hw.optInt(i)
+            pulse.set(a, b, o.optInt("hr_step", 10))
+        }
+    }
+
+    private fun refreshEvents() {
+        val raw = EcgService.eventsJson
+        if (raw == shownEvents) return                      // без промяна: не пипаме текста, за да не скача при плъзгане
+        shownEvents = raw
+        val ev = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
+        val sb = SpannableStringBuilder()
+        if (ev.length() == 0) sb.append("НЯМА СЪБИТИЯ ЗАСЕГА")
+        for (i in 0 until ev.length()) {
+            val e = ev.optJSONArray(i) ?: continue
+            val kind = e.optString(1); val det = e.optString(2)
+            val line = (e.optString(0) + "  " + kind + (if (det.isNotEmpty()) "\n          $det" else "")).uppercase() + "\n"
+            val s = sb.length; sb.append(line)
+            sb.setSpan(ForegroundColorSpan(colorOf(kind)), s, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        vEvents.text = sb
     }
 
     // ---------- бутони ----------
@@ -307,7 +374,7 @@ class MainActivity : Activity() {
         else requestPermissions(missing().toTypedArray(), 1)
     }
 
-    /** Събира файловете на текущия запис в един ZIP и го подава за споделяне (Viber, Drive, поща). */
+    /** Събира файловете на текущия запис в един ZIP (във фон) и го подава за споделяне (Viber, Drive, поща). */
     private fun share() {
         val list = try { JSONArray(EcgService.filesJson) } catch (_: Throwable) { JSONArray() }
         if (list.length() == 0) { Toast.makeText(this, "Още няма запис.", Toast.LENGTH_SHORT).show(); return }
@@ -358,5 +425,53 @@ class EcgView(context: Context, color: Int) : View(context) {
             if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         canvas.drawPath(path, paint)
+    }
+}
+
+/**
+ * Пулсът (удара в минута) от началото на записа, по една точка на всеки няколко секунди; натрупва се.
+ * Жълтите чертички долу показват интервалите, в които е имало слаби удари.
+ */
+class PulseView(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, private val d1: Float) : View(context) {
+    private var hr: IntArray = IntArray(0)
+    private var hw: IntArray = IntArray(0)
+    private var step = 10
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = g; style = Paint.Style.STROKE; strokeWidth = d1 * 1.5f }
+    private val grid = Paint().apply { color = dim; style = Paint.Style.STROKE; strokeWidth = d1; pathEffect = DashPathEffect(floatArrayOf(d1 * 3, d1 * 4), 0f) }
+    private val mark = Paint().apply { color = yel; style = Paint.Style.STROKE; strokeWidth = d1 * 1.5f }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dim; typeface = font; textSize = d1 * 15f }
+    private val path = Path()
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    fun set(a: IntArray, b: IntArray, s: Int) { hr = a; hw = b; step = if (s > 0) s else 10; invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val left = d1 * 30f; val bottom = h - d1 * 18f; val top = d1 * 4f
+        var lo = 50; var hi = 110
+        for (v in hr) if (v > 0) { if (v - 5 < lo) lo = v - 5; if (v + 5 > hi) hi = v + 5 }
+        val range = (hi - lo).toFloat()
+        var gv = ((lo + 19) / 20) * 20
+        while (gv <= hi) {
+            val yy = bottom - (gv - lo) / range * (bottom - top)
+            c.drawLine(left, yy, w, yy, grid); c.drawText(gv.toString(), 0f, yy + d1 * 5f, txt); gv += 20
+        }
+        val n = hr.size
+        val total = maxOf(n, 30)                                   // първите 5 минути оста е фиксирана, после се свива
+        val dx = (w - left) / total.toFloat()
+        path.reset(); var pen = false
+        for (i in 0 until n) {
+            val v = hr[i]
+            if (v <= 0) { pen = false; continue }
+            val x = left + dx * (i + 0.5f); val yy = bottom - (v - lo) / range * (bottom - top)
+            if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
+            if (i < hw.size && hw[i] > 0) c.drawLine(x, bottom + d1 * 2f, x, bottom + d1 * 7f, mark)
+        }
+        c.drawPath(path, line)
+        val sec = total * step
+        val label = if (sec >= 3600) String.format(Locale.US, "%d:%02d Ч", sec / 3600, sec % 3600 / 60) else String.format(Locale.US, "%d МИН", sec / 60)
+        c.drawText("0", left, h - d1 * 2f, txt)
+        c.drawText(label, w - txt.measureText(label), h - d1 * 2f, txt)
     }
 }
