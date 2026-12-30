@@ -171,7 +171,7 @@ LiveECG_NF = 41
 MOTION_ANY = 50.0        # над това: "движение" - събитията се отбелязват като по-несигурни
 MOTION_STRONG = 150.0    # над това: сътресение - за "слаб удар" се иска много сигурен модел
 MOTION_TH = 0.8
-MOTION_EVENTS = ('двойка', 'камерна поредица', 'камерна тахикардия', 'ускорен камерен ритъм', 'продължителна камерна тахикардия', 'бигеминия', 'тригеминия')
+MOTION_EVENTS = ('уязвима зона', 'двойка', 'камерна поредица', 'камерна тахикардия', 'ускорен камерен ритъм', 'продължителна камерна тахикардия', 'бигеминия', 'тригеминия')
 MODEL = _load_model()
 
 
@@ -308,6 +308,8 @@ class LiveECG:
         self.relearn_t = None; self.last_t = None
         self.qtw = collections.deque(maxlen=200); self.qtr = collections.deque(maxlen=200)   # последните ~3 мин нормални удари за QT
         self.iv = None; self.iv_max = None; self._qt_n = 0
+        self.ront = 0; self.ront_t = None                  # слаби удари преди края на QT (в уязвимата зона) и кога е бил последният
+        self.cpl_n = 0; self.cpl_sum = 0.0; self.cpl_min = None   # запас: интервал до слабия удар минус QT (ms)
         self.af_rr = collections.deque(maxlen=AF_NB); self.af_p = collections.deque(maxlen=16); self.af_on = False; self.af_n = 0; self.af_ms = 0.0
         self.vf_q = collections.deque(maxlen=VF_OF); self.vf_on = False; self.vf_s = 0
 
@@ -663,6 +665,12 @@ class LiveECG:
         if rr and rr < 6000: self.rec_ms += rr; self.rr5.append(rr)
         h = self.hist; prev = h[-1] if h else 'N'
         # двойки и поредици
+        if lab == 'W' and prev == 'N' and self.iv and rr and 200 < rr < 2000:    # колко след края на QT идва слабият удар
+            m = rr - self.iv['qt']; self.cpl_n += 1; self.cpl_sum += m
+            if self.cpl_min is None or m < self.cpl_min: self.cpl_min = m
+            if m < 0:
+                self.ront += 1; self.ront_t = t
+                self._ev(t, 'уязвима зона', 'слаб удар на %d ms, преди края на QT (%d ms) - да се провери по кривата' % (round(rr), self.iv['qt']))
         if lab == 'W':
             self.wrun += 1
             if self.wrun == 1: self.run_rr = []; self.run_t0 = t; self._sust = False
@@ -788,6 +796,7 @@ class LiveECG:
         if self.iv:
             L.append('  %-36s QT %d ms, QTc %d ms по Fridericia / %d ms по Bazett (при интервал %d ms)' % ('QT на нормалния удар (последно):', self.iv['qt'], self.iv['qtc_fridericia'], self.iv['qtc_bazett'], self.iv['rr']))
             if self.iv_max: L.append('  %-36s %d ms' % ('Най-висок QTc за записа:', self.iv_max['qtc_fridericia']))
+            if self.cpl_n: L.append('  %-36s средно %+d ms, най-малко %+d ms; в уязвимата зона (преди края на QT): %d от %d' % ('Слаб удар спрямо края на QT:', round(self.cpl_sum / self.cpl_n), round(self.cpl_min), self.ront, self.cpl_n))
             L.append('  %-36s %s / %d ms' % ('PR / ширина на QRS:', ('%d ms' % self.iv['pr']) if self.iv['pr'] else '-', self.iv['qrs']))
             L.append('  (QT, PR и QRS са ориентир от едно отвеждане, грешка около 20-30 ms.)')
         return L

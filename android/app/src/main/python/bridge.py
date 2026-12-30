@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.3.0'
+VERSION = '0.4.0'
 HZ = E.HZ
 S = {}
 
@@ -165,7 +165,9 @@ def state():
                burden=round(L.pct_total(), 1), burden5=None if w5 is None else round(w5, 1), burden60=None if w60 is None else round(w60, 1),
                bigeminy=round(L.pct_bigeminy(), 1), weak=int(L.total['W']), beats=int(v), pairs=int(e['двойка']), runs=int(e['камерна поредица']),
                vt=int(e['камерна тахикардия'] + e['продължителна камерна тахикардия']), pauses=int(e['пауза']),
-               qtc=(int(L.iv['qtc_fridericia']) if L.iv else None), af=bool(L.af_on), vf=bool(L.vf_on),
+               qtc=(int(L.iv['qtc_fridericia']) if L.iv else None), ront=int(L.ront),
+               ront_recent=bool(L.ront_t is not None and L.last_t is not None and L.last_t - L.ront_t < 60),
+               qt_margin=(int(round(L.cpl_sum / L.cpl_n)) if L.cpl_n else None), qt_margin_min=(int(round(L.cpl_min)) if L.cpl_n else None), af=bool(L.af_on), vf=bool(L.vf_on),
                strap=strap, strap_level=int(lvl), pose=S['pose'], move=round(S['move'], 0), gaps=S['gaps'], events=ev, ecg=tail, err=S['err'],
                model=bool(E.MODEL), hr=S['hr'], hw=S['hw'], hr_step=int(HR_STEP))
     return json.dumps(out, ensure_ascii=False)

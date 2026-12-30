@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     private lateinit var vC2: TextView
     private lateinit var vC3: TextView
     private lateinit var vC4: TextView
+    private lateinit var vQt: TextView
     private lateinit var vLast: TextView
     private lateinit var vEvents: TextView
     private lateinit var vStop: TextView
@@ -226,6 +227,7 @@ class MainActivity : Activity() {
         left.addView(sep())
         val p1 = pair(left); vC1 = p1.first; vC2 = p1.second
         val p2 = pair(left); vC3 = p2.first; vC4 = p2.second
+        vQt = tv("", 18f, G); vQt.maxLines = 1; left.addView(vQt)
 
         ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 170f else if (land) 80f else 70f))
         if (!land) right.addView(sep())
@@ -287,8 +289,10 @@ class MainActivity : Activity() {
     // ---------- показване ----------
     private fun pc(o: JSONObject, k: String): String = if (o.isNull(k)) "-" else String.format(Locale.US, "%.1f", o.optDouble(k)).replace('.', ',') + "%"
 
-    private val redKinds = listOf("камерна тахикардия", "продължителна камерна тахикардия", "пауза", "дълъг QTc", "неравен ритъм", "предсърдно мъждене", "камерно мъждене", "лош сигнал", "прекъсване")
+    private val redKinds = listOf("уязвима зона", "камерна тахикардия", "продължителна камерна тахикардия", "пауза", "дълъг QTc", "неравен ритъм", "предсърдно мъждене", "камерно мъждене", "лош сигнал", "прекъсване")
     private val calmKinds = listOf("начало на записа", "връзка с колана", "сигналът се върна", "поправка")
+    private fun sgn(v: Int): String = if (v >= 0) "+$v" else v.toString()
+
     private fun colorOf(kind: String): Int = if (kind in redKinds) RED else if (kind in calmKinds) G else Y
 
     private fun refresh() {
@@ -312,6 +316,7 @@ class MainActivity : Activity() {
         vPose.text = if (pose.isEmpty()) "-" else pose.uppercase()
         val bad = o.optBoolean("bad_signal")
         if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f); vPulse.setTextColor(Y) }
+        else if (o.optBoolean("ront_recent")) { vPulse.text = "● НЕРАВНОМЕРЕН - В УЯЗВИМА ЗОНА, ДА СЕ ПРОВЕРИ"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f); vPulse.setTextColor(RED) }
         else if (o.optBoolean("irregular")) { vPulse.text = "● НЕРАВНОМЕРЕН ИМПУЛС"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f); vPulse.setTextColor(RED) }
         else {
             vPulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
@@ -330,6 +335,9 @@ class MainActivity : Activity() {
         vC3.text = "ДВОЙКИ $pairs СЕРИИ $runs"; vC3.setTextColor(if (runs > 0) Y else G)
         vC4.text = "КТ $vt · QTC " + (if (o.isNull("qtc")) "-" else o.optInt("qtc").toString())
         vC4.setTextColor(if (vt > 0) RED else G)
+        val ront = o.optInt("ront")
+        vQt.text = if (o.isNull("qt_margin")) "СЛАБ УДАР СЛЕД QT -" else "СЛАБ УДАР СЛЕД QT " + sgn(o.optInt("qt_margin")) + " MS (МИН " + sgn(o.optInt("qt_margin_min")) + ") · УЯЗВ. ЗОНА " + ront
+        vQt.setTextColor(if (ront > 0) RED else G)
 
         val ev = o.optJSONArray("events")
         val e0 = if (ev != null && ev.length() > 0) ev.optJSONArray(0) else null

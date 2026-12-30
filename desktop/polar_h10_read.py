@@ -86,7 +86,8 @@ G, Y, R, C, W, DIM, B, X0 = '\x1b[92m', '\x1b[93m', '\x1b[91m', '\x1b[96m', '\x1
 #   2.4.0 ритмите са обучени и върху VFDB и CPSC 2021: предсърдно мъждене (30 болни), камерно мъждене/трептене и
 #         бърза камерна тахикардия (обучен модел вместо правило)
 #   2.4.1 под таблото: точността върху невиждани бази (svdb, ltdb, nsrdb); моделът за ударите не е сменен
-VERSION = '2.4.1'
+#   2.5.0 слаб удар в уязвимата зона (преди края на QT): съобщение, червен надпис на ред Пулс и ред със запаса спрямо QT
+VERSION = '2.5.0'
 _CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json')]
 
 
@@ -361,7 +362,7 @@ class Recorder:
         if self.ev_f:
             self.ev_w.writerow([self._ts(t), kind, detail])
         hh = dt.datetime.fromtimestamp(t).strftime('%H:%M:%S')
-        bad = ('камерна тахикардия', 'продължителна камерна тахикардия', 'пауза', 'дълъг QTc', 'неравен ритъм', 'предсърдно мъждене', 'камерно мъждене')
+        bad = ('камерна тахикардия', 'продължителна камерна тахикардия', 'пауза', 'дълъг QTc', 'неравен ритъм', 'предсърдно мъждене', 'камерно мъждене', 'уязвима зона')
         calm = ('двойка', 'надкамерна двойка')
         self.ui_events.append((hh, kind.upper() + ((' - ' + detail) if detail else ''), R if kind in bad else (G if kind in calm else Y)))
         if not self.tty:
@@ -452,6 +453,8 @@ class Recorder:
         lv = self.live
         if lv and getattr(lv, 'bad_signal', False):            # свален колан / без контакт: пулсът от колана не е верен
             L.append(_row('Пулс', '-  (коланът не е на тялото)', Y, True))
+        elif lv and self.conn_ok and lv.ront_t is not None and lv.last_t is not None and lv.last_t - lv.ront_t < 60:
+            L.append(_row('Пулс', '\u25cf  неравномерен - В УЯЗВИМА ЗОНА, да се провери', R, True))
         elif self.irreg and self.conn_ok:
             L.append(_row('Пулс', '\u25cf  неравномерен импулс', R, True))
         else:
@@ -493,6 +496,8 @@ class Recorder:
             if lv.iv:
                 q = lv.iv['qtc_fridericia']
                 L.append(_row('QTc (QT)', '%d ms (%d)   най-висок %d' % (q, lv.iv['qt'], lv.iv_max['qtc_fridericia'] if lv.iv_max else q), _lvl(q, 450, 480)))
+                if lv.cpl_n:
+                    L.append(_row('Слаб удар след QT', 'средно %+d ms   най-малко %+d   в уязвима зона: %d' % (round(lv.cpl_sum / lv.cpl_n), round(lv.cpl_min), lv.ront), R if lv.ront else G, bool(lv.ront)))
                 opt.append(len(L)); L.append(_row('PR / ширина на QRS', '%s / %d ms' % (('%d' % lv.iv['pr']) if lv.iv['pr'] else '-', lv.iv['qrs']), C))
             else:
                 L.append(_row('QTc (QT)', 'събирам удари ...', DIM))
