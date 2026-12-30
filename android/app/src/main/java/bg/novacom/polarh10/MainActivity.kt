@@ -147,7 +147,7 @@ class MainActivity : Activity() {
     private fun button(text: String, onClick: () -> Unit): TextView {
         val b = tv(text, 21f, G); b.gravity = Gravity.CENTER
         val bgd = GradientDrawable(); bgd.setColor(BG); bgd.setStroke(dp(1f), G); b.background = bgd
-        val lp = LinearLayout.LayoutParams(0, dp(48f), 1f); lp.marginEnd = dp(6f); b.layoutParams = lp
+        val lp = LinearLayout.LayoutParams(0, dp(48f), 1f); lp.marginEnd = dp(6f); lp.topMargin = dp(6f); b.layoutParams = lp; b.maxLines = 1
         b.isClickable = true; b.setOnClickListener { onClick() }
         return b
     }
@@ -174,6 +174,7 @@ class MainActivity : Activity() {
         val left = column(); val right = column()
 
         vConn = row(left, "ВРЪЗКА"); vStrap = row(left, "КОЛАН"); vPose = row(left, "ПОЗА")
+        vConn.maxLines = 3; vStrap.maxLines = 2
         left.addView(sep())
         vPulse = row(left, "ПУЛС", 38f); vRhythm = row(left, "РИТЪМ")
         left.addView(sep())
@@ -191,10 +192,9 @@ class MainActivity : Activity() {
         right.addView(ecg)
         right.addView(sep())
         right.addView(tv("СЪБИТИЯ", 19f, DIM))
-        vEvents = tv("", 17f, G)
-        val sc = ScrollView(this); sc.addView(vEvents)
-        sc.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-        right.addView(sc)
+        vEvents = tv("", 17f, G); vEvents.minLines = 3
+        vEvents.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+        right.addView(vEvents)
 
         val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
         vStop = button("[ СТОП ]") { toggle() }
@@ -217,7 +217,10 @@ class MainActivity : Activity() {
             right.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
             root.addView(left); root.addView(right)
         }
-        setContentView(root)
+        // ако съдържанието не се побира (малък екран, дълъг надпис) - целият екран се плъзга, вместо да се реже
+        val outer = ScrollView(this); outer.isFillViewport = true; outer.setBackgroundColor(BG)
+        outer.addView(root, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT))
+        setContentView(outer)
     }
 
     // ---------- показване ----------
@@ -231,7 +234,7 @@ class MainActivity : Activity() {
         vConn.text = (EcgService.conn + bat).uppercase()
         vConn.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.1.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -258,7 +261,7 @@ class MainActivity : Activity() {
         vSub.text = "5 МИН " + pc(o, "burden5") + "    1 Ч " + pc(o, "burden60") + "    БИГЕМ. " + pc(o, "bigeminy")
         vC1.text = "СЛАБИ УДАРИ " + o.optInt("weak"); vC2.text = "ВСИЧКИ " + o.optInt("beats")
         val vt = o.optInt("vt"); val runs = o.optInt("runs"); val pairs = o.optInt("pairs")
-        vC3.text = "ДВОЙКИ $pairs · СЕРИИ $runs"; vC3.setTextColor(if (runs > 0) Y else G)
+        vC3.text = "ДВОЙКИ $pairs СЕРИИ $runs"; vC3.setTextColor(if (runs > 0) Y else G)
         vC4.text = "КТ $vt · QTC " + (if (o.isNull("qtc")) "-" else o.optInt("qtc").toString())
         vC4.setTextColor(if (vt > 0) RED else G)
 

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -49,6 +50,9 @@ class EcgService : Service() {
     private var bridge: PyObject? = null
     private var wake: PowerManager.WakeLock? = null
     private var stopped = false
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var liveId: String? = null
+    @Volatile private var gotEcg = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -137,6 +141,7 @@ class EcgService : Service() {
 
             override fun deviceDisconnected(polarDeviceInfo: PolarDeviceInfo) {
                 conn = "прекъсната - чакам колана"
+                liveId = null; gotEcg = false
                 ecgD?.dispose(); ecgD = null
                 accD?.dispose(); accD = null
                 py("gap")
@@ -144,7 +149,7 @@ class EcgService : Service() {
             }
 
             override fun bleSdkFeatureReady(identifier: String, feature: PolarBleApi.PolarBleSdkFeature) {
-                if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) startStreams(identifier)
+                if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) { liveId = identifier; startStreams(identifier) }
             }
 
             override fun batteryLevelReceived(identifier: String, level: Int) {
@@ -162,13 +167,20 @@ class EcgService : Service() {
                 .flatMap { s: PolarSensorSetting -> a.startEcgStreaming(id, s.maxSettings()) }
                 .subscribe(
                     { d: PolarEcgData ->
+                        if (!gotEcg) { gotEcg = true; conn = "свързан " + id }
                         val n = d.samples.size
                         val arr = IntArray(n)
                         for (i in 0 until n) arr[i] = d.samples[i].voltage
                         val t = System.currentTimeMillis() / 1000.0
                         py("feed", arr, t)
                     },
-                    { e: Throwable -> conn = "ЕКГ потокът спря: " + (e.message ?: ""); ecgD = null },
+                    { e: Throwable ->
+                        val m = e.message ?: ""
+                        conn = if (m.contains("ALREADY_IN_STATE")) "коланът предава на друго устройство - спри програмата на компютъра"
+                               else "ЕКГ потокът спря - опитвам пак"
+                        ecgD = null; gotEcg = false
+                        retryLater()
+                    },
                     { }
                 )
         }
@@ -188,6 +200,14 @@ class EcgService : Service() {
                     { }
                 )
         }
+    }
+
+    /** Потокът не тръгна (например коланът още предава на друго устройство): нов опит след няколко секунди. */
+    private fun retryLater() {
+        main.postDelayed({
+            val id = liveId
+            if (!stopped && id != null) startStreams(id)
+        }, 5000)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
