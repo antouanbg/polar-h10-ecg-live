@@ -1,7 +1,26 @@
 # Movesense MD - second ECG source (planned)
 
-Status: **plan only, nothing here has been run on a device yet.** The sensor (Movesense MD Developer Kit) has been
-ordered. Every item marked *to verify* must be checked on the real sensor before it is relied on.
+Status: **the driver is written, but nothing here has been run on a real sensor yet.** The sensor (Movesense MD
+Developer Kit) has been ordered. Every item marked *to verify* must be checked on the real sensor before it is relied on.
+
+What exists now (desktop 2.6.0, Android 0.5.0):
+
+* `desktop/movesense_gsp.py` - packet decoding for the GATT Sensor Data Protocol, sensor-clock mapping, resampling
+  200 Hz -> 130 Hz, filling of short dropouts. Shared by desktop and Android.
+* `desktop/movesense_source.py` - desktop connection (bleak), own engine instance, own files `Movesense_*.csv`.
+* `desktop/movesense_test.py` - turns a real Polar H10 recording into the packet stream a Movesense would send and
+  compares the result with direct counting. On a 60-minute recording: 44 PVCs both ways, burden 1.25% both ways;
+  with 1% of packets dropped 43 PVCs, with 5% dropped 39.
+* Android: `MovesenseClient.kt` (plain Bluetooth LE) and `bridge_ms.py` (second, independent engine instance).
+
+It is **off by default** so that it cannot disturb Polar H10 recording:
+
+* desktop: start with `--movesense`, or put an empty file `movesense_on.txt` next to the program. Keys `1` / `2` /
+  `3` switch the screen: Polar H10, Movesense, both side by side;
+* Android: page `[ СЕНЗОРИ ]` -> `[ MOVESENSE: ВКЛ ]`; the same page shows both sensors side by side and chooses
+  which one the main screen shows.
+
+Each sensor counts on its own. Merging the two beat lists (section "Two sources at once") is not written yet.
 
 ## Why add it
 

@@ -6,6 +6,7 @@ on:
     paths:
       - 'android/**'
       - 'desktop/ecg_live.py'
+      - 'desktop/movesense_gsp.py'
       - 'desktop/pvc_model.json'
       - 'desktop/rhythm_model.json'
       - '.github/workflows/android.yml'
@@ -35,7 +36,7 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Copy the shared analysis code and models from desktop/
-        run: cp desktop/ecg_live.py desktop/pvc_model.json desktop/rhythm_model.json android/app/src/main/python/
+        run: cp desktop/ecg_live.py desktop/movesense_gsp.py desktop/pvc_model.json desktop/rhythm_model.json android/app/src/main/python/
       - name: Build debug APK
         run: gradle -p android assembleDebug --no-daemon --stacktrace
       - name: Rename

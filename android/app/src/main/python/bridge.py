@@ -3,8 +3,9 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.4.0'
+VERSION = '0.5.0'
 HZ = E.HZ
+PREFIX = 'PolarH10'                 # начало на името на файловете; второто копие на моста (bridge_ms) го сменя на Movesense
 S = {}
 
 
@@ -28,7 +29,7 @@ def start(out_dir, record):
         day = os.path.join(out_dir, 'записи', dt.datetime.now().strftime('%Y-%m-%d')); os.makedirs(day, exist_ok=True)
         for key, name, header in (('f_ecg', 'ecg', ['time', 'ecg_uV']), ('f_beat', 'beats', ['time', 'rr_ms', 'beat', 'similarity']),
                                   ('f_ev', 'events', ['time', 'event', 'detail']), ('f_acc', 'acc', ['time', 'x_mg', 'y_mg', 'z_mg', 'move_sd_mg', 'pose'])):
-            p = os.path.join(day, 'PolarH10_%s_%s.csv' % (name, stamp)); S[key] = _open(p, header); S['files'].append(p)
+            p = os.path.join(day, '%s_%s_%s.csv' % (PREFIX, name, stamp)); S[key] = _open(p, header); S['files'].append(p)
     _event(time.time(), 'начало на записа', '')
     return json.dumps(S['files'])
 
@@ -145,6 +146,13 @@ def feed_acc(xs, ys, zs, t_last):
     S['move'] = sd; S['pose'] = pose; S['live'].set_motion(t_last, sd)
     S['acc'] = []; S['acc_t'] = t_last
     if 'f_acc' in S: S['f_acc'][1].writerow([_ts(t_last), int(round(mx)), int(round(my)), int(round(mz)), '%.1f' % sd, pose])
+
+
+def set_motion(sd, t_last):
+    """Само движение, без поза (за сензор, чието положение върху тялото не е известно)."""
+    if 'live' not in S: return
+    S['move'] = float(sd); S['pose'] = ''; S['live'].set_motion(t_last, float(sd))
+    if 'f_acc' in S: S['f_acc'][1].writerow([_ts(t_last), '', '', '', '%.1f' % sd, ''])
 
 
 def state():

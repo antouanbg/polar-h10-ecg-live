@@ -1,6 +1,6 @@
 # Android
 
-Test build, version 0.4.0. **Not a medical device.**
+Test build, version 0.5.0. **Not a medical device.**
 
 Kotlin app on top of the official Polar BLE SDK. The counting is done by the same Python code and the same trained
 models as the desktop program (`desktop/ecg_live.py`, `pvc_model.json`, `rhythm_model.json`), run inside the app
@@ -34,8 +34,14 @@ Only one program can take the ECG stream from the strap at a time: stop the desk
 
 * Version 0.1.0 recorded a full night on a Samsung Z Fold: 9 h 50 min, one 3-second gap, files read by the desktop
   code with identical beat counts.
-* Versions 0.1.1 - 0.4.0 build without errors but have **not yet been checked on a phone**: the events page, the
+* Versions 0.1.1 - 0.5.0 build without errors but have **not yet been checked on a phone**: the events page, the
   pulse graph, the periodic battery read and the vulnerable-zone flag are untested on a device.
+
+## Second sensor (Movesense MD)
+
+Version 0.5.0 can also read a Movesense MD sensor: page `[ СЕНЗОРИ ]`, switch `[ MOVESENSE: ВКЛ ]`. It is off by
+default, counts separately and writes its own `Movesense_*.csv` files. Written from the documentation and checked
+only against simulated packets - **not yet tried with a real sensor**. See [../movesense/](../movesense/).
 
 ## Not yet
 

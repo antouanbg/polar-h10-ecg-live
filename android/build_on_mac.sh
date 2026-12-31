@@ -56,7 +56,7 @@ python3.10 --version || fail "python3.10 не тръгва"
 
 # --- строене ---
 cd "$SRC" || fail "няма изходен код в $SRC"
-cp desktop/ecg_live.py desktop/pvc_model.json desktop/rhythm_model.json android/app/src/main/python/ || fail "липсват файловете от desktop/"
+cp desktop/ecg_live.py desktop/movesense_gsp.py desktop/pvc_model.json desktop/rhythm_model.json android/app/src/main/python/ || fail "липсват файловете от desktop/"
 echo "Строя (първият път сваля библиотеки, 5-10 минути) ..."
 "$W/gradle-8.7/bin/gradle" -p android assembleDebug --no-daemon --console=plain 2>&1 | grep -v "^Download \|^$" 
 APK="android/app/build/outputs/apk/debug/app-debug.apk"

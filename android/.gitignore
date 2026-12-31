@@ -6,3 +6,4 @@ local.properties
 app/src/main/python/ecg_live.py
 app/src/main/python/pvc_model.json
 app/src/main/python/rhythm_model.json
+app/src/main/python/movesense_gsp.py

@@ -59,6 +59,11 @@ class MainActivity : Activity() {
     private lateinit var font: Typeface
     private val ui = Handler(Looper.getMainLooper())
     private var page = "main"
+    private var src = "h10"                               // кой сензор показва главният екран: h10 или ms (Movesense)
+    private lateinit var vS1: TextView
+    private lateinit var vS2: TextView
+    private lateinit var vSrcBtn: TextView
+    private lateinit var vMsBtn: TextView
     private var shownEvents = ""
 
     private lateinit var vTime: TextView
@@ -84,6 +89,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        src = getSharedPreferences("cfg", 0).getString("src", "h10") ?: "h10"
         font = try { resources.getFont(bg.novacom.polarh10.R.font.handjet) } catch (_: Throwable) { Typeface.MONOSPACE }
         buildUi()
         if (missing().isEmpty()) startEcg() else requestPermissions(missing().toTypedArray(), 1)
@@ -198,7 +204,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        if (page == "events") buildEvents() else buildMain()
+        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); else -> buildMain() }
     }
 
     private fun buildMain() {
@@ -246,6 +252,7 @@ class MainActivity : Activity() {
         btns.addView(vStop)
         btns.addView(button("[ СЪБИТИЯ ]") { show("events") })
         btns.addView(button("[ ЗАПИСИ ]") { share() })
+        btns.addView(button("[ СЕНЗОРИ ]") { show("sensors") })
         right.addView(btns)
         val foot = tv("ВЪПРОСИ: support@novacom.bg", 15f, DIM); foot.gravity = Gravity.CENTER; foot.maxLines = 1; foot.setPadding(0, dp(6f), 0, 0)
         right.addView(foot)
@@ -286,6 +293,79 @@ class MainActivity : Activity() {
         setContentView(root)
     }
 
+    /** Страница "Сензори": двата сензора един до друг, включване на втория и избор кой да се вижда на главния екран. */
+    private fun buildSensors() {
+        val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+        header(root, "СЕНЗОРИ")
+        root.addView(sep())
+        val land = resources.configuration.screenWidthDp >= 600
+        val body = LinearLayout(this); body.orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        vS1 = tv("", 20f, G); vS1.setLineSpacing(dp(3f).toFloat(), 1f)
+        vS2 = tv("", 20f, G); vS2.setLineSpacing(dp(3f).toFloat(), 1f)
+        if (land) {
+            vS1.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginEnd = dp(18f) }
+            vS2.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+            body.addView(vS1); body.addView(vS2)
+        } else {
+            body.addView(vS1); body.addView(sep()); body.addView(vS2)
+        }
+        val sc = ScrollView(this); sc.addView(body)
+        sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+        root.addView(sc)
+        root.addView(sep())
+        val note = tv("MOVESENSE: ВРЪЗКАТА ОЩЕ НЕ Е ПРОВЕРЕНА НА ИСТИНСКИ СЕНЗОР. ВСЕКИ СЕНЗОР БРОИ ОТДЕЛНО.", 15f, DIM); note.gravity = Gravity.CENTER
+        root.addView(note)
+        val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
+        vMsBtn = button("") { toggleMs() }
+        vSrcBtn = button("") { src = if (src == "h10") "ms" else "h10"; getSharedPreferences("cfg", 0).edit().putString("src", src).apply(); refresh() }
+        b1.addView(vMsBtn); b1.addView(vSrcBtn)
+        root.addView(b1)
+        val b2 = LinearLayout(this); b2.orientation = LinearLayout.HORIZONTAL
+        b2.addView(button("[ НАЗАД ]") { show("main") })
+        root.addView(b2)
+        setContentView(root)
+    }
+
+    private fun sensorText(title: String, conn: String, bat: Int, batAt: String, json: String, on: Boolean): CharSequence {
+        val o = try { JSONObject(json) } catch (_: Throwable) { JSONObject() }
+        val sb = StringBuilder()
+        sb.append(title).append("\n")
+        sb.append("ВРЪЗКА     ").append(conn.uppercase()).append("\n")
+        sb.append("БАТЕРИЯ    ").append(if (bat >= 0) "$bat%" + (if (batAt.isNotEmpty()) " ($batAt)" else "") else "-").append("\n")
+        if (!on) { sb.append("ИЗКЛЮЧЕН"); return sb }
+        if (!o.optBoolean("ready", false)) { sb.append("ПОДГОТОВКА ..."); return sb }
+        sb.append("РИТЪМ      ").append(o.optString("rhythm").uppercase()).append("\n")
+        sb.append("ПУЛС       ").append(if (o.isNull("pulse")) "-" else o.optInt("pulse").toString()).append("\n")
+        sb.append("ТОВАР      ").append(String.format(Locale.US, "%.1f", o.optDouble("burden")).replace('.', ',')).append("%  (").append(o.optInt("weak")).append(" ОТ ").append(o.optInt("beats")).append(")\n")
+        sb.append("5 МИН / 1 Ч  ").append(pc(o, "burden5")).append(" / ").append(pc(o, "burden60")).append("\n")
+        sb.append("БИГЕМИНИЯ  ").append(pc(o, "bigeminy")).append("\n")
+        sb.append("ДВОЙКИ / СЕРИИ  ").append(o.optInt("pairs")).append(" / ").append(o.optInt("runs")).append("\n")
+        sb.append("QTc        ").append(if (o.isNull("qtc")) "-" else o.optInt("qtc").toString() + " MS").append("\n")
+        sb.append("СЛЕД QT    ").append(if (o.isNull("qt_margin")) "-" else sgn(o.optInt("qt_margin")) + " MS").append(" · УЯЗВ. ЗОНА ").append(o.optInt("ront")).append("\n")
+        if (o.has("lost_sec")) sb.append("ИЗГУБЕНИ   ").append(o.optDouble("lost_sec")).append(" СЕК\n")
+        return sb
+    }
+
+    private fun refreshSensors() {
+        vS1.text = sensorText("POLAR H10", EcgService.conn, EcgService.battery, EcgService.batteryAt, EcgService.stateJson, EcgService.running)
+        vS1.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
+        vS2.text = sensorText("MOVESENSE MD", EcgService.msConn, EcgService.msBattery, EcgService.msBatteryAt, EcgService.msStateJson, EcgService.msEnabled)
+        vS2.setTextColor(if (!EcgService.msEnabled) DIM else if (EcgService.msConn.startsWith("свързан")) G else Y)
+        vMsBtn.text = if (msWanted()) "[ MOVESENSE: ВКЛ ]" else "[ MOVESENSE: ИЗКЛ ]"
+        vSrcBtn.text = if (src == "ms") "[ ЕКРАН: MOVESENSE ]" else "[ ЕКРАН: POLAR H10 ]"
+    }
+
+    private fun msWanted(): Boolean = if (EcgService.running) EcgService.msEnabled else getSharedPreferences("cfg", 0).getBoolean("movesense", false)
+
+    /** Включва или изключва търсенето на втория сензор, без да се пипа записът от Polar H10. */
+    private fun toggleMs() {
+        val on = !msWanted()
+        getSharedPreferences("cfg", 0).edit().putBoolean("movesense", on).apply()
+        if (!EcgService.running) { Toast.makeText(this, "Ще се приложи при следващия СТАРТ.", Toast.LENGTH_SHORT).show(); return }
+        try { startService(Intent(this, EcgService::class.java).setAction(if (on) EcgService.ACTION_MS_ON else EcgService.ACTION_MS_OFF)) } catch (_: Throwable) { }
+        if (!on && src == "ms") { src = "h10"; getSharedPreferences("cfg", 0).edit().putString("src", src).apply() }
+    }
+
     // ---------- показване ----------
     private fun pc(o: JSONObject, k: String): String = if (o.isNull(k)) "-" else String.format(Locale.US, "%.1f", o.optDouble(k)).replace('.', ',') + "%"
 
@@ -298,13 +378,18 @@ class MainActivity : Activity() {
     private fun refresh() {
         vTime.text = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         if (page == "events") { refreshEvents(); return }
+        if (page == "sensors") { refreshSensors(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
-        val o = try { JSONObject(EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
-        val bat = if (EcgService.battery >= 0) " · БАТ. " + EcgService.battery + "%" + (if (EcgService.batteryAt.isNotEmpty()) " (" + EcgService.batteryAt + ")" else "") else ""
-        vConn.text = (EcgService.conn + bat).uppercase()
-        vConn.setTextColor(if (EcgService.conn.startsWith("свързан")) G else Y)
+        val msView = src == "ms" && EcgService.msEnabled        // главният екран показва втория сензор
+        val o = try { JSONObject(if (msView) EcgService.msStateJson else EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
+        val cConn = if (msView) EcgService.msConn else EcgService.conn
+        val cBat = if (msView) EcgService.msBattery else EcgService.battery
+        val cAt = if (msView) EcgService.msBatteryAt else EcgService.batteryAt
+        val bat = if (cBat >= 0) " · БАТ. " + cBat + "%" + (if (cAt.isNotEmpty()) " ($cAt)" else "") else ""
+        vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
+        vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.2.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.5.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -359,7 +444,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshEvents() {
-        val raw = EcgService.eventsJson
+        val raw = if (src == "ms" && EcgService.msEnabled) EcgService.msEventsJson else EcgService.eventsJson
         if (raw == shownEvents) return                      // без промяна: не пипаме текста, за да не скача при плъзгане
         shownEvents = raw
         val ev = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
@@ -385,6 +470,7 @@ class MainActivity : Activity() {
     /** Събира файловете на текущия запис в един ZIP (във фон) и го подава за споделяне (Viber, Drive, поща). */
     private fun share() {
         val list = try { JSONArray(EcgService.filesJson) } catch (_: Throwable) { JSONArray() }
+        try { val more = JSONArray(EcgService.msFilesJson); for (i in 0 until more.length()) list.put(more.optString(i)) } catch (_: Throwable) { }
         if (list.length() == 0) { Toast.makeText(this, "Още няма запис.", Toast.LENGTH_SHORT).show(); return }
         Toast.makeText(this, "Подготвям файла ... (при дълъг запис отнема до минута)", Toast.LENGTH_LONG).show()
         val dir = getExternalFilesDir(null) ?: filesDir

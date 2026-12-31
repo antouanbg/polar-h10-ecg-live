@@ -87,8 +87,11 @@ G, Y, R, C, W, DIM, B, X0 = '\x1b[92m', '\x1b[93m', '\x1b[91m', '\x1b[96m', '\x1
 #         бърза камерна тахикардия (обучен модел вместо правило)
 #   2.4.1 под таблото: точността върху невиждани бази (svdb, ltdb, nsrdb); моделът за ударите не е сменен
 #   2.5.0 слаб удар в уязвимата зона (преди края на QT): съобщение, червен надпис на ред Пулс и ред със запаса спрямо QT
-VERSION = '2.5.0'
-_CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json')]
+#   2.6.0 втори източник по избор: Movesense MD (собствено броене и файлове Movesense_*.csv); екрани 1 = Polar H10,
+#         2 = Movesense, 3 = двата един до друг. Включва се с --movesense или с файл movesense_on.txt до програмата;
+#         без това програмата работи както преди. Връзката с Movesense още не е пробвана на истински сензор.
+VERSION = '2.6.0'
+_CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json', 'movesense_gsp.py', 'movesense_source.py')]
 
 
 def _code_time():
@@ -151,6 +154,44 @@ def _lvl(v, warn, bad):
 
 def _bg(x, nd=1):
     return ('%.*f' % (nd, x)).replace('.', ',')
+
+
+_KEYS = DIM + ' екран: 1 = Polar H10   2 = Movesense   3 = двата един до друг' + X0
+_VIEWS = {'1': 'h10', '2': 'ms', '3': 'both'}
+_BAD = ('камерна тахикардия', 'продължителна камерна тахикардия', 'пауза', 'дълъг QTc', 'неравен ритъм', 'предсърдно мъждене', 'камерно мъждене', 'уязвима зона')
+_CALM = ('двойка', 'надкамерна двойка')
+V3 = (VW - 3) // 2                    # ширина на всяка от двете колони при сравнение
+
+
+def _line3(l, m1, m2, r):
+    return G + l + '─' * (LW + 2) + m1 + '─' * (V3 + 2) + m2 + '─' * (VW - 3 - V3 + 2) + r + X0
+
+
+def _row3(label, v1, v2, c1=W, c2=W, bold=False):
+    w2 = VW - 3 - V3; b = B if bold else ''
+    return (G + '│ ' + _cut(label, LW).ljust(LW) + ' │ ' + X0 + b + c1 + _cut(v1, V3).ljust(V3) + X0 + G + ' │ ' + X0
+            + b + c2 + _cut(v2, w2).ljust(w2) + X0 + G + ' │' + X0)
+
+
+def _stat_rows(lv):
+    """Основните показатели на едно броене като (надпис, стойност, цвят, удебелено) - за екраните на втория сензор."""
+    e = lv.events; tot = lv.pct_total(); big = lv.pct_bigeminy(); out = []
+    if getattr(lv, 'bad_signal', False): out.append(('Ритъм в момента', 'НЯМА КОНТАКТ', Y, True))
+    else: out.append(('Ритъм в момента', lv.state.upper() if lv.state else ('КАМЕРНА ПОРЕДИЦА' if lv.wrun >= 3 else 'равен'), (R if lv.wrun >= 3 else Y) if (lv.state or lv.wrun >= 3) else G, True))
+    out.append(('ТОВАР от началото', '%s %% (%d от %d)' % (_bg(tot), lv.total['W'], lv.valid()), _lvl(tot, 1, 10), True))
+    for name, w in (('Товар - последни 5 мин', lv.w5), ('Товар - последен час', lv.w60)):
+        v = w.pct(); out.append((name, 'изчаквам' if v is None else '%s %%' % _bg(v), DIM if v is None else _lvl(v, 1, 10), False))
+    out.append(('В бигеминия', '%s %%, епизоди %d' % (_bg(big), e['бигеминия']), _lvl(big, 0.01, 10), False))
+    out.append(('Двойки / серии (3+)', '%d / %d' % (e['двойка'], e['камерна поредица']), R if e['камерна поредица'] else (Y if e['двойка'] else G), False))
+    vt = e['камерна тахикардия'] + e['продължителна камерна тахикардия']
+    out.append(('Камерна тахикардия', '%d' % vt, R if vt else G, False))
+    out.append(('Паузи >2 сек / изпуснати', '%d / %d' % (e['пауза'], e['изпуснат удар']), R if e['пауза'] else (Y if e['изпуснат удар'] else G), False))
+    if lv.iv:
+        q = lv.iv['qtc_fridericia']; out.append(('QTc (QT)', '%d ms (%d)' % (q, lv.iv['qt']), _lvl(q, 450, 480), False))
+        if lv.cpl_n: out.append(('Слаб удар след QT', '%+d ms, уязв. зона %d' % (round(lv.cpl_sum / lv.cpl_n), lv.ront), R if lv.ront else G, bool(lv.ront)))
+    else:
+        out.append(('QTc (QT)', 'събирам удари ...', DIM, False))
+    return out
 
 
 POSES = ('по гръб', 'ляв хълбок', 'десен хълбок', 'по корем', 'изправен', 'движение')
@@ -284,6 +325,7 @@ class Recorder:
         self.last_hr = None
         self.irreg = False; self.rr_ok = []; self.rr_prev = None; self.calm_rr = []
         self.say = say
+        self.ms = None; self.view = 'h10'                  # втори източник (Movesense) и кой екран се показва: h10 / ms / both
 
     def _day_dir(self, stamp):
         """Записите се подреждат по дни: <папка>/записи/ГГГГ-ММ-ДД/."""
@@ -448,8 +490,12 @@ class Recorder:
              _full('Polar H10 - ЕКГ на живо     %s     запис %02d:%02d:%02d' % (now.strftime('%d.%m.%Y %H:%M:%S'), el // 3600, el % 3600 // 60, el % 60), G, True),
              _full(VERSION_TXT + ('   -  ИМА ПО-НОВА: спри и пусни наново' if _newer_code() else ''), Y if _newer_code() else DIM, _newer_code()),
              _line('├', '┬', '┤')]
+        if self.ms is not None and self.view == 'ms': return self.board_ms()
+        if self.ms is not None and self.view == 'both': return self.board_both()
         hr = self.last_hr
         L.append(_row('Връзка с колана', self.conn + (('  (прекъсвания: %d)' % self.gaps) if self.gaps else ''), G if self.conn_ok else Y))
+        if self.ms is not None:
+            L.append(_row('Movesense (втори сензор)', self.ms.conn + (('  бат. %d%%' % self.ms.battery) if self.ms.battery is not None else ''), G if self.ms.conn_ok else DIM))
         lv = self.live
         if lv and getattr(lv, 'bad_signal', False):            # свален колан / без контакт: пулсът от колана не е верен
             L.append(_row('Пулс', '-  (коланът не е на тялото)', Y, True))
@@ -530,8 +576,85 @@ class Recorder:
             L.append(_full('няма', DIM))
         L.append(_line('└', '─', '┘'))
         L.append(DIM + ' зелено = спокойно   жълто = внимание   червено = за лекаря   Ctrl-C = край' + X0)
+        if self.ms is not None: L.append(_KEYS)
         for q in foot: L.append(DIM + ' ' + q + X0)
         return '\x1b[40m\x1b[H' + '\x1b[K\n'.join(L) + '\x1b[K\x1b[J'
+
+    # ---- втори източник: Movesense ----
+    def poll_keys(self):
+        """Клавиши 1 / 2 / 3 сменят екрана (само когато има втори източник). Връща True, ако екранът е сменен."""
+        if self.ms is None or not self.tty: return False
+        keys = ''
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                while msvcrt.kbhit(): keys += msvcrt.getwch()
+            else:
+                import select
+                fd = sys.stdin.fileno()
+                while select.select([fd], [], [], 0)[0]:
+                    b = os.read(fd, 32)
+                    if not b: break
+                    keys += b.decode('utf-8', 'ignore')
+        except Exception:
+            return False
+        old = self.view
+        for ch in keys:
+            if ch in _VIEWS: self.view = _VIEWS[ch]
+        return self.view != old
+
+    def _head(self, title):
+        now = dt.datetime.now(); el = int(time.time() - self.t0)
+        return [_line('┌', '─', '┐'),
+                _full('%s     %s     запис %02d:%02d:%02d' % (title, now.strftime('%d.%m.%Y %H:%M:%S'), el // 3600, el % 3600 // 60, el % 60), G, True),
+                _full(VERSION_TXT, DIM)]
+
+    def _tail(self, L, events, note):
+        L.append(_line('├', '─', '┤'))
+        L.append(_full('Събития (последните %d)' % max(1, len(events)), G, True))
+        if events:
+            for hh, txt, col in events: L.append(_full('%s  %s' % (hh, txt), col))
+        else:
+            L.append(_full('няма', DIM))
+        L.append(_line('└', '─', '┘'))
+        L.append(_KEYS)
+        for q in note: L.append(DIM + ' ' + q + X0)
+        return '\x1b[40m\x1b[H' + '\x1b[K\n'.join(L) + '\x1b[K\x1b[J'
+
+    def board_ms(self):
+        """Екран 2: само Movesense."""
+        u = self.ms; lv = u.live; L = self._head('Movesense MD - ЕКГ на живо')
+        L.append(_line('├', '┬', '┤'))
+        L.append(_row('Връзка със сензора', u.conn + (('  (прекъсвания: %d)' % u.gaps) if u.gaps else ''), G if u.conn_ok else Y))
+        L.append(_row('Батерия', ('%d %%' % u.battery) if u.battery is not None else '-', G if (u.battery or 100) > 20 else R))
+        L.append(_row('Сигнал', '%d Hz -> 130 Hz, изгубени %.1f сек, запълнени дупки %d' % (u.st.rate, u.st.lost_ms / 1000.0, u.st.filled), Y if u.st.lost_ms > 5000 else C))
+        if u.acc_ok: L.append(_row('Движение', ('%.0f mg' % u.move) if u.move is not None else '-', Y if (u.move or 0) >= 50 else C))
+        if lv and lv.valid() >= 8:
+            for label, value, color, bold in _stat_rows(lv): L.append(_row(label, value, color, bold))
+        else:
+            L.append(_row('Анализ на ЕКГ', 'събирам образец на удара ...' if (lv and u.conn_ok) else ('чакам сензора' if lv else 'няма (липсва numpy)'), DIM))
+        ev = [(hh, txt, R if k in _BAD else (G if k in _CALM else Y)) for hh, txt, k in list(u.ui_events)[-6:]]
+        return self._tail(L, ev, ['Movesense: връзката още не е проверена на истински сензор; числата са ориентир.'])
+
+    def board_both(self):
+        """Екран 3: двата сензора един до друг."""
+        u = self.ms; a = self.live; b = u.live; L = self._head('Polar H10 и Movesense MD - сравнение')
+        L.append(_line3('├', '┬', '┬', '┤'))
+        L.append(_row3('', 'Polar H10', 'Movesense MD', G, G, True))
+        L.append(_line3('├', '┼', '┼', '┤'))
+        L.append(_row3('Връзка', self.conn, u.conn, G if self.conn_ok else Y, G if u.conn_ok else Y))
+        ra = _stat_rows(a) if (a and a.valid() >= 8) else []; rb = _stat_rows(b) if (b and b.valid() >= 8) else []
+        da = {r[0]: r for r in ra}; db = {r[0]: r for r in rb}
+        for label in [r[0] for r in (ra or rb)]:
+            x = da.get(label); y = db.get(label)
+            L.append(_row3(label, x[1] if x else '-', y[1] if y else '-', x[2] if x else DIM, y[2] if y else DIM, bool((x or y)[3])))
+        if not (ra or rb): L.append(_row3('Анализ на ЕКГ', 'събирам ...', 'събирам ...', DIM, DIM))
+        if ra and rb:
+            d = a.pct_total() - b.pct_total()
+            L.append(_line3('├', '┴', '┴', '┤'))
+            L.append(_full('Разлика в товара (H10 - Movesense): %s %%   слаби удари: %d срещу %d' % (('%+.1f' % (d if abs(d) >= 0.05 else 0.0)).replace('.', ',').replace('+0,0', '0,0'), a.total['W'], b.total['W']), Y if abs(d) >= 1 else G, True))
+        ev = list(self.ui_events)[-3:] + [(hh, 'MOVESENSE: ' + txt, R if k in _BAD else (G if k in _CALM else Y)) for hh, txt, k in list(u.ui_events)[-3:]]
+        return self._tail(L, ev, ['Всеки сензор брои сам; обединяването по удари е следващата стъпка.'])
 
     def status(self):
         if self.tty:
@@ -596,6 +719,15 @@ class Recorder:
         if self.acc_f:
             try: self.acc_f.close()
             except Exception: pass
+        if self.ms is not None:
+            try:
+                self.ms.close()
+                if self.ms.live and self.ms.samples:
+                    say(''); say('MOVESENSE MD (втори сензор, брои отделно):')
+                    for line in self.ms.live.summary(): say(line)
+                    say('Файловете му са в: %s' % getattr(self.ms, 'dir', self.out))
+            except Exception as e:
+                say('Справката за Movesense не се получи (%s).' % e)
         say('Файл с ударите: %s' % self.rr_path)
         if self.ecg_path:
             say('Файл с ЕКГ:     %s' % self.ecg_path)
@@ -613,18 +745,28 @@ async def run_device(args, rec, say):
 
     say('Програма за Polar H10, ' + VERSION_TXT)
     say('Търся Polar H10 ...')
+    scan_lock = ms_task = None
+    if rec.ms is not None:                                  # втори сензор: върви отделно и не пречи на колана
+        import movesense_source
+        scan_lock = asyncio.Lock()
+        ms_task = asyncio.ensure_future(movesense_source.run(rec.ms, scan_lock, time_up, getattr(args, 'movesense_name', None)))
+
+    async def find_h10():
+        f = BleakScanner.find_device_by_filter(
+            lambda d, adv: bool(d.name and 'polar h10' in d.name.lower()) and (not args.name or args.name.lower() in d.name.lower()), timeout=15.0)
+        if scan_lock is None: return await f
+        async with scan_lock: return await f
     while not time_up():
         try:
             # търсенето върви на заден план, а таблото се рисува веднага и всяка секунда (екранът не стои празен)
-            scan = asyncio.ensure_future(BleakScanner.find_device_by_filter(
-                lambda d, adv: bool(d.name and 'polar h10' in d.name.lower()) and (not args.name or args.name.lower() in d.name.lower()),
-                timeout=15.0))
+            scan = asyncio.ensure_future(find_h10())
             t_scan = time.time()
             while not scan.done():
                 if rec.tty:
                     if not rec.conn_ok:
                         w = int(time.time() - (wait_from or t_scan))
                         rec.conn = 'търся колана ... %d сек' % w if wait_from is None else 'чакам колана ... %d мин %02d сек без връзка' % divmod(w, 60)
+                    rec.poll_keys()
                     sys.stdout.write(rec.status()); sys.stdout.flush()
                 await asyncio.sleep(0.5)
             dev = scan.result()
@@ -641,7 +783,12 @@ async def run_device(args, rec, say):
                 wait_from = time.time()
             rec.conn_ok = False; rec.conn = 'чакам колана ... %d мин %02d сек без връзка' % divmod(int(time.time() - wait_from), 60)
             sys.stdout.write(rec.status() if rec.tty else '\r  ' + rec.conn + '      '); sys.stdout.flush()
-            await asyncio.sleep(4)
+            if rec.ms is None:
+                await asyncio.sleep(4)
+            else:                                           # с втори сензор екранът продължава да се обновява и клавишите работят
+                for _ in range(8):
+                    await asyncio.sleep(0.5); rec.poll_keys()
+                    if rec.tty: sys.stdout.write(rec.status()); sys.stdout.flush()
             continue
         lost = asyncio.Event(); streamed = False
         if rec.tty:
@@ -689,7 +836,7 @@ async def run_device(args, rec, say):
                             last_data = time.time()
                         elif time.time() - last_data > 20:       # свързан, но без данни (колан без контакт с кожата)
                             break
-                        if time.time() - last >= 1.0:
+                        if time.time() - last >= 1.0 or rec.poll_keys():
                             rec.flush()
                             sys.stdout.write(rec.status()); sys.stdout.flush()
                             last = time.time()
@@ -714,6 +861,10 @@ async def run_device(args, rec, say):
             rec.lost()
             wait_from = time.time()
         await asyncio.sleep(3)
+    if ms_task is not None:
+        ms_task.cancel()
+        try: await ms_task
+        except BaseException: pass
     return 0
 
 
@@ -748,13 +899,27 @@ def main(argv=None):
     ap.add_argument('--simulate', action='store_true', help='проба без колан')
     ap.add_argument('--no-acc', action='store_true', help='без акселерометър (без поза и движение)')
     ap.add_argument('--plain', action='store_true', help='без табло: по един ред, както преди')
+    ap.add_argument('--movesense', action='store_true', help='търси и втори сензор Movesense MD (същото става с файл movesense_on.txt до програмата)')
+    ap.add_argument('--movesense-name', help='част от името на сензора Movesense, ако наоколо има няколко')
     args = ap.parse_args(argv)
     if args.simulate and args.out == DEFAULT_OUT:          # пробата с изкуствен сигнал не бива да оставя файлове при истинските записи
         import tempfile
         args.out = tempfile.mkdtemp(prefix='polar_h10_proba_')
     rec = Recorder(args.out, with_ecg=not args.no_ecg)
     rec.tty = bool(sys.stdout.isatty() and not args.plain and not args.simulate)
-    code = 1
+    code = 1; term = None
+    if (args.movesense or os.path.exists(os.path.join(HERE, 'movesense_on.txt'))) and not args.simulate and not args.no_ecg:
+        try:
+            import movesense_source
+            rec.ms = movesense_source.Unit(args.out)
+        except Exception as e:
+            print('Movesense няма да се търси (%s).' % e)
+        if rec.ms is not None and rec.tty and os.name != 'nt':   # клавишите 1/2/3 да се четат без Enter
+            try:
+                import termios, tty
+                term = (sys.stdin.fileno(), termios.tcgetattr(sys.stdin.fileno())); tty.setcbreak(term[0])
+            except Exception:
+                term = None
 
     def say(msg=''):
         if rec.tty:                                         # в таблото съобщенията отиват в списъка със събития
@@ -772,6 +937,12 @@ def main(argv=None):
         print('Липсва библиотека (%s). Пусни: python3 -m pip install bleak bleakheart' % e.name)
         code = 3
     finally:
+        if term is not None:
+            try:
+                import termios
+                termios.tcsetattr(term[0], termios.TCSADRAIN, term[1])
+            except Exception:
+                pass
         if rec.tty:
             sys.stdout.write('\x1b[0m\x1b[?25h\x1b[?1049l'); sys.stdout.flush()            # връща обикновения екран за справката
         rec.close()

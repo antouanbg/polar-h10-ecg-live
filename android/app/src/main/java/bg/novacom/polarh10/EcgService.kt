@@ -47,6 +47,16 @@ class EcgService : Service() {
         @Volatile var running: Boolean = false
         @Volatile var filesJson: String = "[]"
         @Volatile var eventsJson: String = "[]"
+        // втори сензор (Movesense MD) - включва се от страницата "Сензори"; изключен по подразбиране
+        @Volatile var msEnabled: Boolean = false
+        @Volatile var msStateJson: String = "{\"ready\":false}"
+        @Volatile var msConn: String = "изключен"
+        @Volatile var msBattery: Int = -1
+        @Volatile var msBatteryAt: String = ""
+        @Volatile var msFilesJson: String = "[]"
+        @Volatile var msEventsJson: String = "[]"
+        const val ACTION_MS_ON = "bg.novacom.polarh10.MS_ON"
+        const val ACTION_MS_OFF = "bg.novacom.polarh10.MS_OFF"
         private const val CHANNEL = "ecg"
     }
 
@@ -64,6 +74,9 @@ class EcgService : Service() {
     @Volatile private var gotEcg = false
     @Volatile private var addr: String? = null
     private var batGatt: BluetoothGatt? = null
+    private var bridgeMs: PyObject? = null
+    private var ms: MovesenseClient? = null
+    private var outDir: String = ""
     private val BAS = java.util.UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
     private val LVL = java.util.UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
 
@@ -91,6 +104,7 @@ class EcgService : Service() {
         thread = HandlerThread("ecg-py").also { it.start() }
         h = Handler(thread.looper)
         val out = (getExternalFilesDir(null) ?: filesDir).absolutePath
+        outDir = out
         h.post {
             try {
                 val b = Python.getInstance().getModule("bridge")
@@ -103,6 +117,34 @@ class EcgService : Service() {
         }
         setupPolar()
         main.postDelayed({ readBattery() }, 2 * 60 * 1000L)
+        if (getSharedPreferences("cfg", 0).getBoolean("movesense", false)) startMs()
+    }
+
+    /** Вторият сензор: собствено копие на сметките и собствени файлове; Polar H10 не се пипа. */
+    private fun startMs() {
+        if (ms != null || stopped) return
+        msEnabled = true; msConn = "търся сензора ..."
+        h.post {
+            try {
+                val b = Python.getInstance().getModule("bridge_ms")
+                msFilesJson = b.callAttr("start", outDir, true).toString()
+                bridgeMs = b
+            } catch (e: Throwable) {
+                msConn = "грешка в сметките: " + (e.message ?: e.toString())
+            }
+        }
+        ms = MovesenseClient(applicationContext, h) { bridgeMs }.also { it.start() }
+    }
+
+    private fun stopMs() {
+        msEnabled = false
+        try { ms?.stop() } catch (_: Throwable) { }
+        ms = null
+        h.post {
+            try { bridgeMs?.callAttr("stop") } catch (_: Throwable) { }
+            bridgeMs = null
+            msStateJson = "{\"ready\":false}"; msConn = "изключен"; msBattery = -1
+        }
     }
 
     private fun tick() {
@@ -114,6 +156,13 @@ class EcgService : Service() {
                 filesJson = b.callAttr("files").toString()
                 eventsJson = b.callAttr("events_all").toString()
             }
+            val m = bridgeMs; val c = ms
+            if (m != null) {
+                msStateJson = m.callAttr("state").toString()
+                msFilesJson = m.callAttr("files").toString()
+                msEventsJson = m.callAttr("events_all").toString()
+            }
+            if (c != null) { if (m != null || !msConn.startsWith("грешка")) msConn = c.conn; msBattery = c.battery; msBatteryAt = c.batteryAt }
         } catch (e: Throwable) {
             conn = "грешка: " + (e.message ?: e.toString())
         }
@@ -279,7 +328,13 @@ class EcgService : Service() {
         }, 5000)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_MS_ON -> startMs()
+            ACTION_MS_OFF -> stopMs()
+        }
+        return START_STICKY
+    }
 
     override fun onDestroy() {
         stopped = true
@@ -287,10 +342,13 @@ class EcgService : Service() {
         conn = "спрян"
         try { ecgD?.dispose(); accD?.dispose(); autoD?.dispose() } catch (_: Throwable) { }
         try { batGatt?.close() } catch (_: Throwable) { }
+        try { ms?.stop() } catch (_: Throwable) { }
+        msEnabled = false; msConn = "спрян"
         try { api?.shutDown() } catch (_: Throwable) { }
         try {
             h.post {
                 try { bridge?.callAttr("stop") } catch (_: Throwable) { }
+                try { bridgeMs?.callAttr("stop") } catch (_: Throwable) { }
                 thread.quitSafely()
             }
         } catch (_: Throwable) { }
