@@ -733,6 +733,11 @@ class LiveECG:
         # веднага след връщане на сигнала или след нов образец коланът още се намества: паузите тогава са от пропуснати върхове
         quiet = any(q is not None and 0 <= t - q < QUIET_SEC for q in (self.quiet_t, self.relearn_t))
         if 'X' in list(h)[-4:]: quiet = True                # неясни удари точно преди това: смущение, не истинска пауза
+        # смущение до 8 сек преди началото на "паузата": прагът за откриване още е вдигнат от него и дребните удари след
+        # това се пропускат - излиза лъжлива пауза (31.12, 22:07: "4,0 сек без удар", а на кривата ударите са си там)
+        if lab == 'X': self._lastx_t = t
+        lx = getattr(self, '_lastx_t', None)
+        if rr and lx is not None and (t - rr / 1000.0) - lx < 8.0: quiet = True
         if rr and rr > 2000 and lab != 'X' and prev != 'X' and not quiet: self._ev(t, 'пауза', '%.1f сек без удар' % (rr / 1000.0))
         b = float(np.median(self.rrn)) if len(self.rrn) >= 4 else None
         if rr and b and lab == 'N' and prev == 'N' and 1.7 * b < rr < 2.3 * b and rr <= 2000 and not quiet:
