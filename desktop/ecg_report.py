@@ -110,7 +110,7 @@ def make_pdf(segs, out, name='', note=''):
     rr = [b[1] for p in parts for b in p['beats']]; lab = [b[2] for p in parts for b in p['beats']]
     rec_s = sum(len(p['x']) for p in parts) / HZ
     noise_s = L.noise_ms / 1000.0; good_s = max(1.0, rec_s - noise_s)          # времето с лош сигнал не влиза в сметките
-    rows, nums = holter_table(ts, rr, lab, good_s)
+    rows, nums = holter_table(ts, rr, lab, good_s, (L.ront, L.cpl_n) if getattr(L, 'cpl_n', 0) else None)
     if noise_s > 30: rows.insert(1, ('Лош сигнал (не е ЕКГ, не се брои)', '%d мин от общо %d мин запис' % (round(noise_s / 60), round(rec_s / 60))))
     if L.iv:
         rows += [('QT / QTc на нормалния удар (ориентир)', 'QT %d; QTc %d (Fridericia) / %d (Bazett); най-висок %d ms' % (L.iv['qt'], L.iv['qtc_fridericia'], L.iv['qtc_bazett'], L.iv_max['qtc_fridericia'] if L.iv_max else L.iv['qtc_fridericia'])),
@@ -129,7 +129,7 @@ def make_pdf(segs, out, name='', note=''):
         fig.text(0.05, 0.905, ('Пациент: %s' % name) if name else 'Пациент: ____________________', fontsize=10)
         if note: fig.text(0.05, 0.88, note, fontsize=9)
         ax = fig.add_axes([0.04, 0.08, 0.60, 0.78]); ax.axis('off')
-        short = {'Надкамерни двойки / поредици (надкамерна тахикардия)': 'Надкамерни двойки / поредици (тахикардия)',
+        short = {'R върху T (R-on-T): под 350 ms, QT не е измерен': 'R върху T (R-on-T), под 350 ms',
                  'Изпуснати удари (пауза колкото два интервала)': 'Изпуснати удари (пауза = два интервала)',
                  'Неравен ритъм без извънредни удари (съмнение за предсърдно мъждене)': 'Неравен ритъм (съмнение за мъждене)',
                  'Променливост на нормалните интервали (SDNN / RMSSD)': 'Променливост SDNN / RMSSD'}
@@ -147,7 +147,13 @@ def make_pdf(segs, out, name='', note=''):
         evs = [e for e in ev if e[1] != 'двойка' or True][:22]
         txt = 'Събития с час (първите %d от %d)\n\n' % (len(evs), len(ev)) + '\n'.join('%s  %s' % (t.strftime('%H:%M:%S'), k) for t, k, d in evs) if ev else 'Събития: няма'
         ax3.text(0, 1, txt, va='top', fontsize=7.5, linespacing=1.45)
-        fig.text(0.05, 0.03, foot, fontsize=7, color='#555555'); pdf.savefig(fig); plt.close(fig)
+        fig.text(0.05, 0.03, foot, fontsize=7, color='#555555')
+        try:
+            from ecg_live import ABBR
+            fig.text(0.05, 0.012, ABBR, fontsize=6.2, color='#555555')
+        except Exception:
+            pass
+        pdf.savefig(fig); plt.close(fig)
         # ---- отрязъци около събитията, 10 сек на ред (около 25 mm/s)
         st = strips(parts, ev)
         for pg in range(0, len(st), 6):

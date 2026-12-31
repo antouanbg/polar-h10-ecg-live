@@ -683,20 +683,20 @@ class LiveECG:
             if self.cpl_min is None or m < self.cpl_min: self.cpl_min = m
             if m < 0:
                 self.ront += 1; self.ront_t = t
-                self._ev(t, 'уязвима зона', 'слаб удар на %d ms, преди края на QT (%d ms) - да се провери по кривата' % (round(rr), self.iv['qt']))
+                self._ev(t, 'уязвима зона', 'слаб удар на %d ms, преди края на QT (%d ms), R-on-T - да се провери по кривата' % (round(rr), self.iv['qt']))
         if lab == 'W':
             self.wrun += 1
             if self.wrun == 1: self.run_rr = []; self.run_t0 = t; self._sust = False
             elif rr: self.run_rr.append(rr)
-            if self.wrun == 2: self._ev(t, 'двойка', 'два слаби удара поред')
-            elif self.wrun == 3: self.events['двойка'] -= 1; self._ev(t, 'камерна поредица', '3 или повече слаби удара поред')
+            if self.wrun == 2: self._ev(t, 'двойка', 'два слаби удара поред (couplet)')
+            elif self.wrun == 3: self.events['двойка'] -= 1; self._ev(t, 'камерна поредица', '3 или повече слаби удара поред (run)')
             if self.wrun >= 3 and not self._sust and t - self.run_t0 >= 30 and self.run_rr and 60000.0 / (sum(self.run_rr) / len(self.run_rr)) > 100:
                 self._sust = True; self._ev(t, 'продължителна камерна тахикардия', 'над 30 сек - ПОТЪРСИ ЛЕКАР / 112')
         else:
             if self.wrun >= 3:
                 rate = 60000.0 / (sum(self.run_rr) / len(self.run_rr)) if self.run_rr else 0
                 kind = 'камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'
-                self._ev(t, kind, '%d слаби удара поред, %d/мин, %.0f сек' % (self.wrun, round(rate), t - self.run_t0))
+                self._ev(t, kind, '%d слаби удара поред, %d/мин, %.0f сек (%s)' % (self.wrun, round(rate), t - self.run_t0, 'NSVT' if rate > 100 else 'AIVR'))
             self.wrun = 0
         # надкамерни двойки и поредици
         if lab == 'S':
@@ -708,10 +708,10 @@ class LiveECG:
         s = ''.join(h)
         # бигеминия: W N W N W ; тригеминия: W N N W N N W
         if lab == 'W' and s.endswith('WNWNW'):
-            if self.state != 'бигеминия': self.state = 'бигеминия'; self._ev(t, 'бигеминия', 'слаб удар през един'); self.big_beats += 5; self.big_ms += sum(self.rr5)
+            if self.state != 'бигеминия': self.state = 'бигеминия'; self._ev(t, 'бигеминия', 'слаб удар през един (PVC bigeminy)'); self.big_beats += 5; self.big_ms += sum(self.rr5)
             else: self.big_beats += 2; self.big_ms += sum(list(self.rr5)[-2:])
         elif lab == 'W' and s.endswith('WNNWNNW'):
-            if self.state != 'тригеминия': self.state = 'тригеминия'; self._ev(t, 'тригеминия', 'слаб удар на всеки трети')
+            if self.state != 'тригеминия': self.state = 'тригеминия'; self._ev(t, 'тригеминия', 'слаб удар на всеки трети (PVC trigeminy)')
         elif self.state == 'бигеминия' and not (s.endswith('WN') or s.endswith('W')): self.state = ''
         elif self.state == 'тригеминия' and s.endswith('NNN'): self.state = ''
         # пауза
@@ -805,7 +805,7 @@ class LiveECG:
         if not v: return ['По ЕКГ: няма разпознати удари.']
         ts = [dt.datetime.fromtimestamp(b[0]) if b[0] > 1e8 else b[0] for b in self.beats]
         dur = self.rec_ms / 1000.0                          # само записаното време, без прекъсванията
-        rows, _ = holter_table(ts, [b[1] for b in self.beats], [b[2] for b in self.beats], dur)
+        rows, _ = holter_table(ts, [b[1] for b in self.beats], [b[2] for b in self.beats], dur, (self.ront, self.cpl_n) if self.cpl_n else None)
         L = ['СПРАВКА ПО ЕКГ (показателите на холтера):'] + ['  %-36s %s' % (a + ':', b) for a, b in rows]
         L.append('  %-36s %s%%' % ('Допълнително - време в бигеминия:', _f(self.pct_bigeminy(), 1)))
         if self.noise_ms > 5000: L.append('  %-36s %d мин (не се брои)' % ('Време с лош сигнал (не е ЕКГ):', round(self.noise_ms / 60000.0)))
@@ -815,6 +815,7 @@ class LiveECG:
             if self.cpl_n: L.append('  %-36s средно %+d ms, най-малко %+d ms; в уязвимата зона (преди края на QT): %d от %d' % ('Слаб удар спрямо края на QT:', round(self.cpl_sum / self.cpl_n), round(self.cpl_min), self.ront, self.cpl_n))
             L.append('  %-36s %s / %d ms' % ('PR / ширина на QRS:', ('%d ms' % self.iv['pr']) if self.iv['pr'] else '-', self.iv['qrs']))
             L.append('  (QT, PR и QRS са ориентир от едно отвеждане, грешка около 20-30 ms.)')
+        L.append('  ' + ABBR)
         return L
 
     def summary_old(self):
@@ -839,8 +840,15 @@ def _f(x, nd=1):
     return ('%.*f' % (nd, x)).replace('.', ',')
 
 
-def holter_table(times, rrs, labs, duration_s):
+ABBR = ('Съкращения: PVC/VES = камерна екстрасистола ("слаб удар"); burden = товар, PVC от всички удари; couplet = двойка; '
+        'NSVT = камерна тахикардия под 30 сек; SVES/PAC = надкамерна екстрасистола; R-on-T = PVC преди края на QT.')
+
+
+def holter_table(times, rrs, labs, duration_s, ront_qt=None):
     """times: час на удара (сек или datetime), rrs: интервал до предишния (ms или None), labs: N/W/S/X.
+    ront_qt: (брой, от колко) слаби удари, дошли преди края на QT, броени на живо от LiveECG - едно и също правило
+    за R върху T навсякъде; без него (QT не е измерен) се ползва старото правило "под 350 ms".
+    Надписите носят и приетите съкращения (PVC/VES, couplet, NSVT, SVES/PAC ...), за да се четат от лекар.
     Връща (редове [(показател, стойност)], числа {…})."""
     n = len(labs); rr = [float(r) if r else float('nan') for r in rrs]
     ok = lambda r: r == r
@@ -930,27 +938,27 @@ def holter_table(times, rrs, labs, duration_s):
     rmssd = float(np.sqrt(np.mean(dn * dn))) if dn is not None else None
     rows = [
         ('Продължителност на записа', '%s мин' % _f(duration_s / 60.0, 1) if duration_s < 5400 else '%s ч' % _f(hours, 1)),
-        ('Общо удари', '%d' % valid),
-        ('Камерни екстрасистоли (товар)', '%d (%s%%)%s' % (ve, _f(100.0 * ve / valid, 1) if valid else '0', (', средно %d на час' % round(ve / hours)) if hours else '')),
-        ('Единични', '%d' % singles),
-        ('Двойки', '%d' % pairs),
-        ('Епизоди на бигеминия', '%d' % big),
-        ('Епизоди на тригеминия', '%d' % tri),
-        ('Серии (3 и повече)', '%d' % runs + ((', най-дълга %d удара, най-бърза %d/мин%s%s' % (longest, round(fastest), at(fast_at), ' – камерна тахикардия' if fastest > 100 else ' – ускорен камерен ритъм')) if runs else '')),
-        ('Вмъкнати (интерполирани)', '%d' % interp),
-        ('R върху T (ранен удар под 350 ms)', '%d' % ront),
-        ('Надкамерни екстрасистоли', '%d (%s%%) - само ориентир, без точност' % (sve, _f(100.0 * sve / valid, 1) if valid else '0')),
-        ('Среден пулс (с екстрасистолите)', '%d/мин' % round(mean_hr) if mean_hr == mean_hr else '–'),
+        ('Общо удари (QRS)', '%d' % valid),
+        ('Камерни екстрасистоли PVC/VES (товар)', '%d (%s%%)%s' % (ve, _f(100.0 * ve / valid, 1) if valid else '0', (', средно %d на час' % round(ve / hours)) if hours else '')),
+        ('Единични (isolated)', '%d' % singles),
+        ('Двойки (couplets)', '%d' % pairs),
+        ('Епизоди на бигеминия (bigeminy)', '%d' % big),
+        ('Епизоди на тригеминия (trigeminy)', '%d' % tri),
+        ('Серии от 3 и повече (runs)', '%d' % runs + ((', най-дълга %d удара, най-бърза %d/мин%s%s' % (longest, round(fastest), at(fast_at), ' – камерна тахикардия (NSVT)' if fastest > 100 else ' – ускорен камерен ритъм')) if runs else '')),
+        ('Вмъкнати (interpolated)', '%d' % interp),
+        (('R върху T (R-on-T): преди края на QT', '%d от %d слаби удара' % ront_qt) if ront_qt else ('R върху T (R-on-T): под 350 ms, QT не е измерен', '%d' % ront)),
+        ('Надкамерни екстрасистоли SVES/PAC', '%d (%s%%) - само ориентир, без точност' % (sve, _f(100.0 * sve / valid, 1) if valid else '0')),
+        ('Среден пулс HR (с екстрасистолите)', '%d/мин' % round(mean_hr) if mean_hr == mean_hr else '–'),
         ('Най-нисък / най-висок пулс', ('%d/мин%s / %d/мин%s' % (round(lo), at(lo_at), round(hi), at(hi_at))) if lo else '–'),
-        ('Паузи над 2 сек', '%d' % pauses + ((', най-дълъг интервал %s сек' % _f(longest_rr / 1000.0, 1)) if longest_rr == longest_rr else '')),
-        ('Надкамерни двойки / поредици (надкамерна тахикардия)', '%d / %d - само ориентир' % (sp, sr)),
+        ('Паузи над 2 сек (pauses > 2.0 s)', '%d' % pauses + ((', най-дълъг интервал %s сек' % _f(longest_rr / 1000.0, 1)) if longest_rr == longest_rr else '')),
+        ('Надкамерни двойки / поредици (SVT)', '%d / %d - само ориентир' % (sp, sr)),
         ('Време с пулс над 100/мин / под 50/мин', '%s%% / %s%%' % (pc(t_hi), pc(t_lo))),
         ('Изпуснати удари (пауза колкото два интервала)', '%d' % dropped),
         ('Неравен ритъм без извънредни удари (съмнение за предсърдно мъждене)', ('няма' if irr_ms == 0 else '%s%% от времето – да се види от лекар' % pc(irr_ms))),
         ('Променливост на нормалните интервали (SDNN / RMSSD)', ('%d / %d ms' % (round(sdnn), round(rmssd))) if sdnn is not None else '–'),
     ]
     nums = dict(beats=valid, ve=ve, ve_pct=round(100.0 * ve / valid, 2) if valid else None, singles=singles, pairs=pairs, bigeminy_episodes=big,
-                trigeminy_episodes=tri, runs=runs, longest_run=longest, fastest_run=round(fastest), interpolated=interp, r_on_t=ront,
+                trigeminy_episodes=tri, runs=runs, longest_run=longest, fastest_run=round(fastest), interpolated=interp, r_on_t=(ront_qt[0] if ront_qt else ront), r_on_t_rule=('QT' if ront_qt else '350ms'),
                 sve=sve, mean_hr=round(mean_hr) if mean_hr == mean_hr else None, min_hr=round(lo) if lo else None, max_hr=round(hi) if hi else None,
                 pauses=pauses)
     return rows, nums
