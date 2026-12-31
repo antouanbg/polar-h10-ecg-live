@@ -44,6 +44,7 @@ shares a recording as a ZIP. Details, limits and what has been tested: [android/
 ## Models and accuracy
 
 Which model was trained on which database, and what was measured: [MODELS.md](MODELS.md).
+Every public database used or planned, with links: [DATASETS.md](DATASETS.md).
 Short version, on public databases (not on strap recordings): PVC beats 84-90% caught, bigeminy episodes 77%,
 atrial fibrillation episodes 87%, ventricular fibrillation 89%; 2 false PVCs per 24 h in healthy people.
 

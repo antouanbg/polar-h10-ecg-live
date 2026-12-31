@@ -239,7 +239,26 @@ MORE_BASES = (('edb', 'European ST-T: 90 записа по 2 ч, 250 Hz, с ра
               ('sddb', 'Sudden Cardiac Death Holter: 23 записа по около 24 ч, 250 Hz (разчетени удари има при част от тях)', 1.5),
               ('ltafdb', 'Long-Term AF: 84 записа по 24 ч, 128 Hz, с разчетени удари и ритми', 2.8),
               ('ltstdb', 'Long-Term ST: 86 записа по 21-24 ч, 250 Hz, с разчетени удари', 5.5),
-              ('butqdb', 'BUT QDB: 18 записа по 24+ ч от носим уред, 1000 Hz, с оценка на качеството на сигнала (без разчетени удари)', 3.5))
+              ('butqdb', 'BUT QDB: 18 записа по 24+ ч от носим уред, 1000 Hz, с оценка на качеството на сигнала (без разчетени удари)', 3.5),
+              ('cudb', 'CU Ventricular Tachyarrhythmia: 35 къси записа с камерно трептене и мъждене, 250 Hz (за детектора на ритми)', 0.01),
+              ('noise-holter-database', 'Noise Holter Database: 6255 къси отрязъка от холтери на 258 души, с разчетени удари и оценка на шума', 0.1))
+
+
+def _from_zip(db, dest):
+    """Цялата база като един архив от PhysioNet. Връща True, ако е станало; иначе се минава на сваляне файл по файл."""
+    import io, zipfile
+    mark = os.path.join(dest, 'ZIP_DONE')
+    if os.path.exists(mark): print('  %s: вече е свалена' % db); return True
+    try:
+        z = zipfile.ZipFile(io.BytesIO(_fetch('https://physionet.org/static/published-projects/%s/%s-1.0.0.zip' % (db, db), 900))); n = 0
+        for name in z.namelist():
+            if name.endswith('/') or '..' in name: continue
+            rel = name.split('/', 1)[1] if '/' in name else name          # без горната папка на архива
+            pth = os.path.join(dest, rel); os.makedirs(os.path.dirname(pth), exist_ok=True)
+            open(pth, 'wb').write(z.read(name)); n += 1
+        open(mark, 'w').write(str(n)); print('  %s: %d файла от архива' % (db, n)); return True
+    except Exception as ex:
+        print('  %s: архивът не се свали (%s) - свалям файл по файл' % (db, ex)); return False
 
 
 def download_more_bases(data, names=None):
@@ -253,11 +272,12 @@ def download_more_bases(data, names=None):
         except Exception as ex:
             print('  %s: списъкът не се свали (%s)' % (db, ex)); continue
         ok = 0; total = 0
+        if db == 'noise-holter-database' and _from_zip(db, dest): continue      # хиляди малки файлове: по-бързо е с един архив
         if db == 'butqdb':                                  # записите са в подпапки: 100001/100001_ECG; взима се само ЕКГ и оценките
             recs = [r for r in recs if r.endswith('_ECG')]
         for i, r in enumerate(recs):
             got = False
-            for e in (('.hea', '.dat', '@ANN') if db == 'butqdb' else ('.hea', '.atr', '.ari', '.dat')):
+            for e in (('.hea', '.dat', '@ANN') if db == 'butqdb' else ('.hea', '.atr', '.dat') if db == 'noise-holter-database' else ('.hea', '.atr', '.ari', '.dat')):
                 if e == '@ANN': r, e = r[:-4] + '_ANN', '.csv'
                 pth = os.path.join(dest, r + e); os.makedirs(os.path.dirname(pth), exist_ok=True)
                 if os.path.exists(pth) and os.path.getsize(pth) > 0: total += os.path.getsize(pth); got = True; continue
@@ -323,7 +343,7 @@ def main():
     ap.add_argument('--data', default=os.path.expanduser('~/.polar-h10-validation'), help='къде да се пазят свалените бази')
     ap.add_argument('--rhythm-bases', action='store_true', help='само свали VFDB и извадка от CPSC 2021 (за камерно и предсърдно мъждене)')
     ap.add_argument('--beat-bases', action='store_true', help='само свали ltdb, svdb, nsrdb и nstdb (още бази за ударите, ~0,9 GB)')
-    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази: edb sddb ltafdb ltstdb butqdb (без имена - всичките, около 14 GB)')
+    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази: edb sddb ltafdb ltstdb butqdb cudb noise-holter-database (без имена - всичките, около 14 GB)')
     ap.add_argument('--out', default=os.path.join(HERE, 'VALIDATION_results.json'))
     a = ap.parse_args()
     if a.more_bases is not None:
