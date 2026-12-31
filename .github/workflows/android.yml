@@ -14,6 +14,11 @@ on:
 permissions:
   contents: write
 
+# one build at a time: several builds publishing the same release asset at once collide ("Not Found" on delete)
+concurrency:
+  group: android-build
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
