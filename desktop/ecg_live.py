@@ -671,9 +671,16 @@ class LiveECG:
             for n, q in enumerate(w.q):
                 if q[0] in ts and q[1] == 'W': w.q[n] = (q[0], 'X'); w.c['W'] -= 1; w.c['X'] += 1
         self.total['W'] -= k; self.total['X'] += k
-        for key in ((wt['kind'],) if k == 2 else (wt['kind'], 'камерна поредица')):
+        for key in (() if k == 1 else (wt['kind'],) if k == 2 else (wt['kind'], 'камерна поредица')):
             if self.events[key] > 0: self.events[key] -= 1
-        self.on_event(t, 'поправка', 'отменям "%s": слабите удари бяха начало на смущение (след тях сигналът не се чете)' % wt['kind'])
+        wq = wt.get('wq')
+        if wq:                                               # и запасът спрямо QT, и "уязвима зона" за този удар се отменят
+            self.cpl_n -= 1; self.cpl_sum -= wq[0]; self.cpl_min = wq[1]
+            if wq[2]:
+                self.ront = max(0, self.ront - 1); self.ront_t = wq[3]
+                if self.events['уязвима зона'] > 0: self.events['уязвима зона'] -= 1
+        if k >= 2 or (wq and wq[2]):                         # единичен удар се поправя мълком; тревогите се отменят с съобщение
+            self.on_event(t, 'поправка', 'отменям "%s": това беше начало на смущение (след него сигналът не се чете)' % ('уязвима зона' if k == 1 else wt['kind']))
 
     def _ev(self, t, kind, detail=''):
         if kind in MOTION_EVENTS and self.motion_at(t) >= MOTION_ANY:   # за да се знае, че тревогата е при движение
@@ -715,8 +722,9 @@ class LiveECG:
         if rr and rr < 6000: self.rec_ms += rr; self.rr5.append(rr)
         h = self.hist; prev = h[-1] if h else 'N'
         # двойки и поредици
+        self._wq = None if lab == 'W' and self.wrun == 0 else getattr(self, '_wq', None)      # запасът спрямо QT за първия удар от поредицата (за отмяна)
         if lab == 'W' and prev == 'N' and self.iv and rr and 200 < rr < 2000:    # колко след края на QT идва слабият удар
-            m = rr - self.iv['qt']; self.cpl_n += 1; self.cpl_sum += m
+            m = rr - self.iv['qt']; self._wq = (m, self.cpl_min, m < 0, self.ront_t); self.cpl_n += 1; self.cpl_sum += m
             if self.cpl_min is None or m < self.cpl_min: self.cpl_min = m
             if m < 0:
                 self.ront += 1; self.ront_t = t
@@ -734,8 +742,8 @@ class LiveECG:
                 rate = 60000.0 / (sum(self.run_rr) / len(self.run_rr)) if self.run_rr else 0
                 kind = 'камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'
                 self._ev(t, kind, '%d слаби удара поред, %d/мин, %.0f сек (%s)' % (self.wrun, round(rate), t - self.run_t0, 'NSVT' if rate > 100 else 'AIVR'))
-            if self.wrun >= 2:
-                self._wwatch = dict(k=self.wrun, kind='двойка' if self.wrun == 2 else ('камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'), end=len(self.beats))
+            if self.wrun >= 1:
+                self._wwatch = dict(k=self.wrun, kind='слаб удар' if self.wrun == 1 else 'двойка' if self.wrun == 2 else ('камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'), end=len(self.beats), wq=getattr(self, '_wq', None))
             self.wrun = 0
         # надкамерни двойки и поредици
         if lab == 'S':
