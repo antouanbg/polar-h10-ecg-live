@@ -156,10 +156,10 @@ async def run(unit, scan_lock, done, name=None):
                     raise
                 unit.connected(dev.name)
                 await cl.write_gatt_char(G.WRITE, G.cmd_hello(), response=True)
-                await cl.write_gatt_char(G.WRITE, G.cmd_subscribe(G.REF_ECG, G.ecg_path()), response=True)
-                acc_i = 0
+                acc_i = 0                                   # първо лекият поток (движение), после тежкият (ЕКГ) - иначе понякога няма отговор
                 await cl.write_gatt_char(G.WRITE, G.cmd_subscribe(G.REF_ACC, G.acc_path(G.ACC_RATES[acc_i])), response=True)
                 unit.acc_rate = G.ACC_RATES[acc_i]
+                await cl.write_gatt_char(G.WRITE, G.cmd_subscribe(G.REF_ECG, G.ecg_path()), response=True)
                 t_bat = 0.0; t_data = time.time(); t_flush = time.time()
                 while not lost.is_set() and not done():
                     if time.time() - t_bat > 600:           # батерията: при свързване и на всеки 10 минути

@@ -28,8 +28,8 @@ def reconnect():
 
 def commands():
     """Командите след свързване, като шестнайсетични низове, по реда на изпращане."""
-    return json.dumps([G.cmd_hello().hex(), G.cmd_subscribe(G.REF_ECG, G.ecg_path()).hex(),
-                       G.cmd_subscribe(G.REF_ACC, G.acc_path(G.ACC_RATES[0])).hex()])
+    return json.dumps([G.cmd_hello().hex(), G.cmd_subscribe(G.REF_ACC, G.acc_path(G.ACC_RATES[0])).hex(),
+                       G.cmd_subscribe(G.REF_ECG, G.ecg_path()).hex()])
 
 
 def feed_packet(hexdata, t_arrival):

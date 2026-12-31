@@ -95,7 +95,8 @@ G, Y, R, C, W, DIM, B, X0 = '\x1b[92m', '\x1b[93m', '\x1b[91m', '\x1b[96m', '\x1
 #   2.7.0 справката и докладът носят приетите съкращения (PVC/VES, couplet, NSVT, SVES/PAC, R-on-T); R върху T се брои
 #         по едно правило навсякъде: слаб удар преди края на QT (старото "под 350 ms" остава само ако QT не е измерен)
 #   2.7.1 Movesense: точният публикуван коефициент за микроволти (0,381469726563 вместо 0,381)
-VERSION = '2.7.1'
+#   2.7.2 Movesense: пробите се четат и като int16, и като int32 (разпознава се само); първо движение, после ЕКГ
+VERSION = '2.7.2'
 _CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json', 'movesense_gsp.py', 'movesense_source.py')]
 
 

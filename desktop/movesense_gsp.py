@@ -9,7 +9,8 @@
   команда към сензора:  [код, референция, данни...]   0 = HELLO, 1 = SUBSCRIBE (път като UTF-8), 2 = UNSUBSCRIBE, 4 = GET
   от сензора:           [1, референция, uint16 статус, данни]      отговор на команда (200 = наред)
                         [2, референция, данни] / [3, референция, продължение]   данни от абонамент
-  данните от /Meas/ECG/{честота}: uint32 време в ms от пускането на сензора, после проби int32 (да се провери: 16 на пакет)
+  данните от /Meas/ECG/{честота}: uint32 време в ms от пускането на сензора, после проби int32 или int16
+  (разпознава се само; броят на пакет се смята от дължината)
   данните от /Meas/Acc/{честота}: uint32 време, после тройки float32 x, y, z
 """
 import struct
@@ -26,7 +27,7 @@ RESP, DATA, DATA2 = 1, 2, 3
 REF_HELLO, REF_ECG, REF_ACC = 90, 100, 101
 
 ECG_RATE = 200                 # производителят препоръчва 125-200 Hz; над 256 Hz през Bluetooth се губят проби
-ACC_RATES = (26, 13, 52)       # пробват се подред, докато сензорът приеме една
+ACC_RATES = (13, 26, 52)       # 13 Hz е примерът от документацията; другите се пробват, ако сензорът откаже
 UV_PER_COUNT = 0.381469726563  # микроволти на единица: публикуваният коефициент на Movesense, 1 LSB = 0,000381469726563 mV
                                # (= 100 / 2^18 mV); амплитудата тепърва ще се свери със самия сензор
 ENGINE_HZ = 130.0              # честотата, на която работят ядрото и моделите
@@ -59,14 +60,28 @@ class Decoder:
 
     def __init__(self):
         self.held = None                                   # (референция, байтове), чака евентуално продължение
+        self.width = None; self._votes = []                # ширина на пробите в байтове (4 = int32, 2 = int16), разпознава се сама
 
     def _emit(self, ref, payload):
         if len(payload) < 4: return []
         ts = struct.unpack_from('<I', payload, 0)[0]; body = payload[4:]
         if ref == REF_ECG:
-            n = len(body) // 4
+            # Пробите идват или като int32, или като int16 (според фърмуера и пътя; проект, проверен на истински
+            # сензор, чете int16). Разпознава се по данните: при int32 горната половина на всяко число е само
+            # знак (0 или -1). Решението се взима по първите пакети и после не се сменя.
+            if self.width is None:
+                if len(body) >= 8 and len(body) % 4 == 0:
+                    w = np.frombuffer(body, dtype='<i2').reshape(-1, 2).astype(int)
+                    self._votes.append(bool(np.all(w[:, 1] == np.where(w[:, 0] < 0, -1, 0))))
+                else:
+                    self._votes.append(False)
+                if len(self._votes) >= 5: self.width = 4 if sum(self._votes) >= 4 else 2
+                wd = 4 if (self._votes and all(self._votes)) else 2
+            else:
+                wd = self.width
+            n = len(body) // wd
             if n < 1: return []
-            return [('ecg', ts, np.frombuffer(body[:n * 4], dtype='<i4').copy())]
+            return [('ecg', ts, np.frombuffer(body[:n * wd], dtype='<i4' if wd == 4 else '<i2').astype(np.int32))]
         if ref == REF_ACC:
             n = len(body) // 12
             if n < 1: return []

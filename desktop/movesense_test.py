@@ -23,6 +23,7 @@ def count(L):
 
 def main():
     path = sys.argv[1]; minutes = float(sys.argv[2]) if len(sys.argv) > 2 else 20; drop = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
+    kind = sys.argv[4] if len(sys.argv) > 4 else 'int32'          # как сензорът праща пробите: int32 или int16
     x = load(path, minutes)
     A = E.LiveECG()
     for i in range(0, len(x), 73):
@@ -34,7 +35,7 @@ def main():
     for i in range(0, n200 - 16, 16):
         if drop and rnd.random() < drop: continue
         ts = boot + int(round(1000.0 * i / G.ECG_RATE))
-        pkt = bytes([G.DATA, G.REF_ECG]) + struct.pack('<I', ts) + cnt[i:i + 16].tobytes()
+        pkt = bytes([G.DATA, G.REF_ECG]) + struct.pack('<I', ts) + cnt[i:i + 16].astype('<i2' if kind == 'int16' else '<i4').tobytes()
         arrive = 1000.0 + (i + 16) / G.ECG_RATE + rnd.uniform(0.01, 0.25)        # неравно закъснение по Bluetooth
         for ev in dec.feed(pkt):
             if ev[0] != 'ecg': continue
@@ -42,7 +43,7 @@ def main():
             if gap: gaps += 1; B.gap()
             if len(out): B.feed(out, t_last); fed += len(out)
     a, b = count(A), count(B)
-    print('запис: %.1f мин, изпуснати пакети: %.1f%%' % (len(x) / E.HZ / 60, 100 * drop))
+    print('запис: %.1f мин, изпуснати пакети: %.1f%%, проби %s, разпозната ширина %s байта' % (len(x) / E.HZ / 60, 100 * drop, kind, dec.width))
     print('пряко (130 Hz)        :', a)
     print('през Movesense (200Hz):', b, '| подадени проби %d от %d, прекъсвания %d, изгубено %.1f сек' % (fed, len(x), gaps, st.lost_ms / 1000))
     return 0

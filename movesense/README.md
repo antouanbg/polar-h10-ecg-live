@@ -45,6 +45,12 @@ Each sensor counts on its own. Merging the two beat lists (section "Two sources 
 * acceleration, gyroscope, magnetometer at 12.5-208 Hz;
 * resources: `/Meas/ECG/{rate}`, `/Meas/ECG/Info`, `/Meas/IMU9/{rate}`, `/Meas/HR`.
 
+Cross-checked against an independent open-source project that was verified on a real Movesense MD
+([sumeyye-agac/movesense-ecg-hrv-imu-dashboard](https://github.com/sumeyye-agac/movesense-ecg-hrv-imu-dashboard), MIT):
+it reads ECG samples as int16 (other descriptions say int32), accelerometer values in m/s2, and notes that light
+streams should be subscribed before heavy ones and that an unsupported rate simply produces no data. This driver
+therefore detects the sample width from the data, accepts both units, and subscribes motion before ECG.
+
 Wearing: ECG needs the chest belt or the glue-on patch electrodes. The wrist mount in the kit has no electrodes, so
 on the wrist the sensor gives motion only, no ECG.
 
