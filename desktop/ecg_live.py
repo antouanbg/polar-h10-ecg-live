@@ -407,6 +407,7 @@ class LiveECG:
 
     # --- един удар ---
     def _beat(self, a, p, hp):
+        self._wcheck(self._t_last)
         rr = None if self.last_abs is None else (a - self.last_abs) / HZ * 1000.0
         t = self._t_last - (self.seen - 1 - a) / HZ
         w0 = hp[p - self.PRE:p + self.POST]; amp = float(np.max(np.abs(w0)))
@@ -653,6 +654,27 @@ class LiveECG:
         if self.events[key] > 0: self.events[key] -= 1
         self.on_event(t, 'поправка', 'последните %d "надкамерни" са ускоряване на пулса, не извънредни удари' % k)
 
+    def _wcheck(self, t):
+        """Двойка или поредица, след която веднага идват неясни удари, е началото на смущение (първите му върхове приличат
+        на широки удари), не истински слаби удари. Гледат се трите удара след края ѝ; при поне два неясни се отменя."""
+        wt = getattr(self, '_wwatch', None)
+        if wt is None or len(self.beats) - wt['end'] < 3: return
+        self._wwatch = None; e = wt['end']; k = wt['k']; nxt = [b[2] for b in self.beats[e:e + 3]]
+        if nxt.count('X') < 2 or 'W' in nxt or e - k < 0: return
+        if any(self.beats[i][2] != 'W' for i in range(e - k, e)): return
+        ts = set()
+        for i in range(e - k, e):
+            b = self.beats[i]; self.beats[i] = (b[0], b[1], 'X', b[3]); ts.add(b[0])
+            hi = i - len(self.beats)                         # същият удар в късата история, ако още е там
+            if -hi <= len(self.hist) and self.hist[hi] == 'W': self.hist[hi] = 'X'
+        for w in (self.w5, self.w60):
+            for n, q in enumerate(w.q):
+                if q[0] in ts and q[1] == 'W': w.q[n] = (q[0], 'X'); w.c['W'] -= 1; w.c['X'] += 1
+        self.total['W'] -= k; self.total['X'] += k
+        for key in ((wt['kind'],) if k == 2 else (wt['kind'], 'камерна поредица')):
+            if self.events[key] > 0: self.events[key] -= 1
+        self.on_event(t, 'поправка', 'отменям "%s": слабите удари бяха начало на смущение (след тях сигналът не се чете)' % wt['kind'])
+
     def _ev(self, t, kind, detail=''):
         if kind in MOTION_EVENTS and self.motion_at(t) >= MOTION_ANY:   # за да се знае, че тревогата е при движение
             detail = (detail + '; ' if detail else '') + 'ПО ВРЕМЕ НА ДВИЖЕНИЕ - по-несигурно'; self.events_motion[kind] += 1
@@ -712,6 +734,8 @@ class LiveECG:
                 rate = 60000.0 / (sum(self.run_rr) / len(self.run_rr)) if self.run_rr else 0
                 kind = 'камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'
                 self._ev(t, kind, '%d слаби удара поред, %d/мин, %.0f сек (%s)' % (self.wrun, round(rate), t - self.run_t0, 'NSVT' if rate > 100 else 'AIVR'))
+            if self.wrun >= 2:
+                self._wwatch = dict(k=self.wrun, kind='двойка' if self.wrun == 2 else ('камерна тахикардия' if rate > 100 else 'ускорен камерен ритъм'), end=len(self.beats))
             self.wrun = 0
         # надкамерни двойки и поредици
         if lab == 'S':
