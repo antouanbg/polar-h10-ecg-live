@@ -235,6 +235,41 @@ def download_rhythm(data, cpsc_mb=300):
     print('\n  CPSC 2021: свалени %d записа, %d MB' % (ok, total // 1000000))
 
 
+MORE_BASES = (('edb', 'European ST-T: 90 записа по 2 ч, 250 Hz, с разчетени удари', 0.5),
+              ('sddb', 'Sudden Cardiac Death Holter: 23 записа по около 24 ч, 250 Hz (разчетени удари има при част от тях)', 1.5),
+              ('ltafdb', 'Long-Term AF: 84 записа по 24 ч, 128 Hz, с разчетени удари и ритми', 2.8),
+              ('ltstdb', 'Long-Term ST: 86 записа по 21-24 ч, 250 Hz, с разчетени удари', 5.5))
+
+
+def download_more_bases(data, names=None):
+    """Трета порция бази с разчетени удари (за модел, който да не зависи от Icentia11k). Големините са приблизителни.
+    Вече сваленото се прескача, така че може да се пуска повторно; липсващ вид файл (404) се прескача."""
+    for db, what, gb in MORE_BASES:
+        if names and db not in names: continue
+        print('%s - %s (около %.1f GB)' % (db, what, gb))
+        dest = os.path.join(data, db); os.makedirs(dest, exist_ok=True)
+        try: recs = _fetch(BASE % db + 'RECORDS', 60).decode().split()
+        except Exception as ex:
+            print('  %s: списъкът не се свали (%s)' % (db, ex)); continue
+        ok = 0; total = 0
+        for i, r in enumerate(recs):
+            got = False
+            for e in ('.hea', '.atr', '.ari', '.dat'):
+                pth = os.path.join(dest, r + e)
+                if os.path.exists(pth) and os.path.getsize(pth) > 0: total += os.path.getsize(pth); got = True; continue
+                sys.stdout.write('\r  свалям %s: %s%s (%d от %d, %.2f GB)      ' % (db, r, e, i + 1, len(recs), total / 1e9)); sys.stdout.flush()
+                for attempt in range(3):
+                    try:
+                        open(pth + '.part', 'wb').write(_fetch(BASE % db + r + e, 900)); os.replace(pth + '.part', pth)
+                        total += os.path.getsize(pth); got = True; break
+                    except Exception as ex:
+                        if '404' in str(ex): break
+                        if attempt == 2: print('\n  %s%s: не се свали (%s)' % (r, e, ex))
+                        else: time.sleep(3)
+            ok += got
+        print('\n  %s: %d записа, %.2f GB' % (db, ok, total / 1e9))
+
+
 def download_beat_bases(data):
     """Още бази за ударите: ltdb (дълги записи с много камерни), svdb (надкамерни), nsrdb (здрави - за лъжливите тревоги),
     nstdb (истински шум за наслагване). Общо около 0,9 GB. Липсващ файл се прескача."""
@@ -283,8 +318,11 @@ def main():
     ap.add_argument('--data', default=os.path.expanduser('~/.polar-h10-validation'), help='къде да се пазят свалените бази')
     ap.add_argument('--rhythm-bases', action='store_true', help='само свали VFDB и извадка от CPSC 2021 (за камерно и предсърдно мъждене)')
     ap.add_argument('--beat-bases', action='store_true', help='само свали ltdb, svdb, nsrdb и nstdb (още бази за ударите, ~0,9 GB)')
+    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази с разчетени удари: edb sddb ltafdb ltstdb (без имена - всичките, около 10 GB)')
     ap.add_argument('--out', default=os.path.join(HERE, 'VALIDATION_results.json'))
     a = ap.parse_args()
+    if a.more_bases is not None:
+        download_more_bases(a.data, a.more_bases or None); print('Базите са в', a.data); return 0
     if a.beat_bases:
         download_beat_bases(a.data); print('Готово. Базите са в', a.data); return 0
     if a.rhythm_bases:
