@@ -1,6 +1,7 @@
 #!/bin/bash
 # Трета порция бази с разчетени удари, за да се обучи модел, който не зависи от Icentia11k:
-#   edb (0,5 GB), sddb (1,5 GB), ltafdb (2,8 GB), ltstdb (5,5 GB) - общо около 10 GB, от physionet.org.
+#   edb (0,5 GB), sddb (1,5 GB), ltafdb (2,8 GB), ltstdb (5,5 GB) и butqdb (3,5 GB, носим уред, оценка на
+#   качеството) - общо около 14 GB, от physionet.org.
 # Само се свалят в ~/.polar-h10-validation. Може да отнеме 1-3 часа; ако прекъсне, пусни пак - продължава оттам.
 # За по-малко: отвори файла и остави само желаните имена след --more-bases (например: --more-bases edb sddb).
 cd "$(dirname "$0")" || exit 1

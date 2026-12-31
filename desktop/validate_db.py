@@ -238,7 +238,8 @@ def download_rhythm(data, cpsc_mb=300):
 MORE_BASES = (('edb', 'European ST-T: 90 записа по 2 ч, 250 Hz, с разчетени удари', 0.5),
               ('sddb', 'Sudden Cardiac Death Holter: 23 записа по около 24 ч, 250 Hz (разчетени удари има при част от тях)', 1.5),
               ('ltafdb', 'Long-Term AF: 84 записа по 24 ч, 128 Hz, с разчетени удари и ритми', 2.8),
-              ('ltstdb', 'Long-Term ST: 86 записа по 21-24 ч, 250 Hz, с разчетени удари', 5.5))
+              ('ltstdb', 'Long-Term ST: 86 записа по 21-24 ч, 250 Hz, с разчетени удари', 5.5),
+              ('butqdb', 'BUT QDB: 18 записа по 24+ ч от носим уред, 1000 Hz, с оценка на качеството на сигнала (без разчетени удари)', 3.5))
 
 
 def download_more_bases(data, names=None):
@@ -252,10 +253,13 @@ def download_more_bases(data, names=None):
         except Exception as ex:
             print('  %s: списъкът не се свали (%s)' % (db, ex)); continue
         ok = 0; total = 0
+        if db == 'butqdb':                                  # записите са в подпапки: 100001/100001_ECG; взима се само ЕКГ и оценките
+            recs = [r for r in recs if r.endswith('_ECG')]
         for i, r in enumerate(recs):
             got = False
-            for e in ('.hea', '.atr', '.ari', '.dat'):
-                pth = os.path.join(dest, r + e)
+            for e in (('.hea', '.dat', '@ANN') if db == 'butqdb' else ('.hea', '.atr', '.ari', '.dat')):
+                if e == '@ANN': r, e = r[:-4] + '_ANN', '.csv'
+                pth = os.path.join(dest, r + e); os.makedirs(os.path.dirname(pth), exist_ok=True)
                 if os.path.exists(pth) and os.path.getsize(pth) > 0: total += os.path.getsize(pth); got = True; continue
                 sys.stdout.write('\r  свалям %s: %s%s (%d от %d, %.2f GB)      ' % (db, r, e, i + 1, len(recs), total / 1e9)); sys.stdout.flush()
                 for attempt in range(3):
@@ -318,7 +322,7 @@ def main():
     ap.add_argument('--data', default=os.path.expanduser('~/.polar-h10-validation'), help='къде да се пазят свалените бази')
     ap.add_argument('--rhythm-bases', action='store_true', help='само свали VFDB и извадка от CPSC 2021 (за камерно и предсърдно мъждене)')
     ap.add_argument('--beat-bases', action='store_true', help='само свали ltdb, svdb, nsrdb и nstdb (още бази за ударите, ~0,9 GB)')
-    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази с разчетени удари: edb sddb ltafdb ltstdb (без имена - всичките, около 10 GB)')
+    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази: edb sddb ltafdb ltstdb butqdb (без имена - всичките, около 14 GB)')
     ap.add_argument('--out', default=os.path.join(HERE, 'VALIDATION_results.json'))
     a = ap.parse_args()
     if a.more_bases is not None:
