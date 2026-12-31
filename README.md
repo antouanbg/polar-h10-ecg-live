@@ -8,6 +8,7 @@ bigeminy, couplets and runs, rhythm alerts, and a Holter-style PDF report. Open 
 | PC / Mac (Python; macOS, Linux, Windows) | [desktop/](desktop/) | working, version 2.5.0 |
 | Android (Kotlin + the same Python engine) | [android/](android/) | test build, version 0.4.0 - [download the APK](https://github.com/antouanbg/polar-h10-ecg-live/releases/tag/android-latest) |
 | iOS (Swift) | [ios/](ios/) | planned |
+| Second sensor: Movesense MD | [movesense/](movesense/) | plan only, sensor ordered |
 
 ## What it does (desktop)
 
