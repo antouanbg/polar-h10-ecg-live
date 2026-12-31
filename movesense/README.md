@@ -36,8 +36,11 @@ Each sensor counts on its own. Merging the two beat lists (section "Two sources 
 
 * raw single-channel ECG at 125 / 128 / 200 / 250 / 256 / 500 / 512 Hz; the manufacturer recommends 125-200 Hz and
   advises against more than 256 Hz over Bluetooth;
-* ECG bandwidth 0.5-40 Hz, 15-bit resolution; output is unitless integers, a `/mV` resource also exists
-  (*to verify*: the exact conversion factor);
+* ECG bandwidth 0.5-40 Hz, 15-bit resolution; output is unitless integers; published conversion factor
+  1 LSB = 0.000381469726563 mV (used here; amplitude still *to verify* against the real sensor);
+* live streaming over GSP needs sensor firmware 2.3.0 or later (2.3.1 for the MD variant); the Movesense Showcase
+  app can update the firmware; the vendor's own Python client (`movesense-device-lib`, `samples/gatt_sensordata_app`)
+  is the reference to check this driver against;
 * heart rate and R-R intervals (1 ms resolution only together with 125 Hz ECG, otherwise 8 ms);
 * acceleration, gyroscope, magnetometer at 12.5-208 Hz;
 * resources: `/Meas/ECG/{rate}`, `/Meas/ECG/Info`, `/Meas/IMU9/{rate}`, `/Meas/HR`.
