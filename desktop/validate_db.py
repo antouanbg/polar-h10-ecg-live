@@ -264,7 +264,8 @@ def download_more_bases(data, names=None):
                 sys.stdout.write('\r  свалям %s: %s%s (%d от %d, %.2f GB)      ' % (db, r, e, i + 1, len(recs), total / 1e9)); sys.stdout.flush()
                 for attempt in range(3):
                     try:
-                        open(pth + '.part', 'wb').write(_fetch(BASE % db + r + e, 900)); os.replace(pth + '.part', pth)
+                        blob = _fetch(BASE % db + r + e, 900)       # първо се сваля, после се пише - при липсващ файл не остава празен
+                        open(pth + '.part', 'wb').write(blob); os.replace(pth + '.part', pth)
                         total += os.path.getsize(pth); got = True; break
                     except Exception as ex:
                         if '404' in str(ex): break
