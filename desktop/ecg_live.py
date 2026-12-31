@@ -132,6 +132,7 @@ def swings_per_sec(seg, thr=250.0):
 
 SETTLE_BEATS = 6                                            # толкова равни удара подред трябват след връщане на сигнала, преди да се брои
 SETTLE_MAX = 20                                             # но не повече от толкова удара общо (при бигеминия равни удари няма)
+STUCK_BEATS = 12                                            # толкова поредни равни "неясни" удара = запомненото е грешно, учи се наново
 QUIET_SEC = 20.0                                            # толкова секунди след успокояването не се обявяват паузи и изпуснати удари
 OFF_BODY_UV = 10000.0                                       # размах над 10 mV за 2 секунди не е от сърцето
 NOISE_SWINGS = 30.0                                         # над толкова размаха в секунда сигналът не е ЕКГ (чиста ЕКГ: до ~17, колан без контакт: над 50)
@@ -293,6 +294,7 @@ class LiveECG:
         self.rrn = collections.deque(maxlen=15)          # интервали на последните нормални удари
         self.rr3 = collections.deque(maxlen=3)           # последните 3 интервала на удари с обичайна форма (текущият ритъм)
         self.amp = collections.deque(maxlen=40)
+        self._xreg = 0; self._xprev = None
         self.total = collections.Counter(); self.events = collections.Counter()
         self.w5 = Window(300); self.w60 = Window(3600)
         self.hist = collections.deque(maxlen=12)         # последните етикети (за бигеминия/тригеминия)
@@ -516,6 +518,19 @@ class LiveECG:
                 elif rule == 'W': lab = 'X'
             except Exception:
                 lab = rule
+        # Пазач срещу засядане: ако много удари подред са "неясни", а идват през равни интервали, значи не ударите са
+        # странни, а запомненото е грешно (образецът и обичайният интервал са научени от смущения, докато коланът се е
+        # намествал). Без това всичко остава "неясно" до спиране на записа. Тогава се учи наново от нулата.
+        if lab == 'X' and rr is not None and 300 < rr < 2000 and (self._xprev is None or 0.8 <= rr / self._xprev <= 1.25):
+            self._xreg += 1
+        elif lab == 'X' and rr is not None: self._xreg = 1
+        else: self._xreg = 0
+        self._xprev = rr if lab == 'X' else None
+        if self._xreg >= STUCK_BEATS:
+            self._xreg = 0; self._xprev = None; self.xrun = 0
+            self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear(); self._qt_reset()
+            self.relearn_t = t
+            self._ev(t, 'нов образец', 'много поредни равни удари излизаха неясни - запомненото беше от смущения; уча наново')
         self._account(t, rr, lab)
         self.beats.append((t, rr, lab, corr)); self._fin(F, rule, 0)
         return (t, rr, lab, corr)
