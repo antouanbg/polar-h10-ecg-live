@@ -5,8 +5,8 @@ bigeminy, couplets and runs, rhythm alerts, and a Holter-style PDF report. Open 
 
 | Platform | Folder | Status |
 |---|---|---|
-| PC / Mac (Python; macOS, Linux, Windows) | [desktop/](desktop/) | working, version 2.4.1 |
-| Android (Kotlin) | [android/](android/) | planned |
+| PC / Mac (Python; macOS, Linux, Windows) | [desktop/](desktop/) | working, version 2.5.0 |
+| Android (Kotlin + the same Python engine) | [android/](android/) | test build, version 0.4.0 - [download the APK](https://github.com/antouanbg/polar-h10-ecg-live/releases/tag/android-latest) |
 | iOS (Swift) | [ios/](ios/) | planned |
 
 ## What it does (desktop)
@@ -17,7 +17,28 @@ bigeminy, couplets and runs, rhythm alerts, and a Holter-style PDF report. Open 
 * alerts for suspected atrial fibrillation and for ventricular fibrillation / fast ventricular tachycardia;
 * reconnects by itself, and builds a PDF for the doctor.
 
+* measures how long after the end of QT each PVC arrives, and flags a PVC that falls before the end of QT
+  ("vulnerable zone", to be checked on the trace).
+
 The program's screen and messages are in Bulgarian. How to run it: [desktop/README.md](desktop/README.md).
+
+## Android
+
+The phone app shows the same numbers as the desktop program, because it runs the same Python engine and the same
+models. It connects to the strap by itself, keeps recording with the screen locked, writes the same CSV files, and
+shares a recording as a ZIP. Details, limits and what has been tested: [android/README.md](android/README.md).
+
+## Technology
+
+| Part | What is used |
+|---|---|
+| Beat and rhythm engine (shared) | Python 3, NumPy; `desktop/ecg_live.py` - rules plus gradient-boosted trees stored as plain JSON and evaluated by the program itself |
+| Desktop | Python 3, [bleak](https://github.com/hbldh/bleak) and [bleakheart](https://github.com/fsmeraldi/bleakheart) for Bluetooth LE, Matplotlib for the PDF report |
+| Android | Kotlin, [Polar BLE SDK](https://github.com/polarofficial/polar-ble-sdk) 5.1.0 (RxJava 3), [Chaquopy](https://chaquo.com/chaquopy/) 17.2 running Python 3.10 + NumPy inside the app, a foreground service; plain Android views, no UI framework |
+| Android build | Gradle 8.7, Android Gradle Plugin 8.5.2, Kotlin 1.9.24, JDK 17; built by GitHub Actions and by `android/build_on_mac.sh` |
+| Model training | scikit-learn `HistGradientBoostingClassifier`, cross-validation by patient; scripts in `desktop/obuchenie/` |
+| Training and test data | PhysioNet: MIT-BIH Arrhythmia, INCART, Icentia11k, SVDB, LTDB, NSRDB, NSTDB, VFDB; CPSC 2021 - see [MODELS.md](MODELS.md) |
+| iOS (planned) | Swift with the Polar BLE SDK for iOS |
 
 ## Models and accuracy
 
@@ -38,4 +59,5 @@ includes Icentia11k - see [LICENSE](LICENSE).
 ---
 
 **На български:** програма за следене на живо на камерните екстрасистоли ("слабите удари") и бигеминията с гръден
-колан Polar H10. Засега работи частта за компютър - виж [desktop/README.md](desktop/README.md). Не е медицинско изделие.
+колан Polar H10. Работят частта за компютър ([desktop/README.md](desktop/README.md)) и пробна версия за Android
+([android/README.md](android/README.md)). Не е медицинско изделие.
