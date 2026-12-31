@@ -90,7 +90,9 @@ G, Y, R, C, W, DIM, B, X0 = '\x1b[92m', '\x1b[93m', '\x1b[91m', '\x1b[96m', '\x1
 #   2.6.0 втори източник по избор: Movesense MD (собствено броене и файлове Movesense_*.csv); екрани 1 = Polar H10,
 #         2 = Movesense, 3 = двата един до друг. Включва се с --movesense или с файл movesense_on.txt до програмата;
 #         без това програмата работи както преди. Връзката с Movesense още не е пробвана на истински сензор.
-VERSION = '2.6.0'
+#   2.6.1 след връщане на сигнала се чакат 6 ПОРЕДНИ равни удара (не просто 6), а 20 сек след това и при неясни
+#         удари наоколо не се обявяват "пауза" и "изпуснат удар" - бяха лъжливи тревоги при наместване на колана
+VERSION = '2.6.1'
 _CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json', 'movesense_gsp.py', 'movesense_source.py')]
 
 

@@ -130,7 +130,9 @@ def swings_per_sec(seg, thr=250.0):
     return float((np.abs(np.diff(seg[idx])) > thr).sum()) / (len(seg) / HZ)
 
 
-SETTLE_BEATS = 6                                            # толкова удара не се броят след връщане на сигнала
+SETTLE_BEATS = 6                                            # толкова равни удара подред трябват след връщане на сигнала, преди да се брои
+SETTLE_MAX = 20                                             # но не повече от толкова удара общо (при бигеминия равни удари няма)
+QUIET_SEC = 20.0                                            # толкова секунди след успокояването не се обявяват паузи и изпуснати удари
 OFF_BODY_UV = 10000.0                                       # размах над 10 mV за 2 секунди не е от сърцето
 NOISE_SWINGS = 30.0                                         # над толкова размаха в секунда сигналът не е ЕКГ (чиста ЕКГ: до ~17, колан без контакт: над 50)
 
@@ -306,6 +308,7 @@ class LiveECG:
         self.noise_run = 0; self.noise_ms = 0.0; self.bad_signal = False
         self.pol = collections.deque(maxlen=40)          # за всеки нормален удар: (най-висока, най-ниска точка) - посока на кривата
         self.relearn_t = None; self.last_t = None
+        self._sprev = None; self._sn = 0; self.quiet_t = None    # успокояване след връщане на сигнала
         self.qtw = collections.deque(maxlen=200); self.qtr = collections.deque(maxlen=200)   # последните ~3 мин нормални удари за QT
         self.iv = None; self.iv_max = None; self._qt_n = 0
         self.ront = 0; self.ront_t = None                  # слаби удари преди края на QT (в уязвимата зона) и кога е бил последният
@@ -392,7 +395,7 @@ class LiveECG:
         """Прекъсване на сигнала: следващият удар не се сравнява по време с последния преди прекъсването.
         Броячите и образецът на удара се пазят."""
         self.buf = np.zeros(0); self.done_to = self.seen; self.last_abs = None; self._pending = 0
-        self.settle = SETTLE_BEATS; self.rrn.clear(); self.rr3.clear()         # и пулсът може да е друг след прекъсването
+        self.settle = SETTLE_BEATS; self._sprev = None; self._sn = 0; self.rrn.clear(); self.rr3.clear()         # и пулсът може да е друг след прекъсването
         self._qt_reset()
         self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.xrun = 0      # след прекъсване коланът може да е преместен: образецът се учи наново
         self.hist.clear(); self.hr10.clear(); self.rr5.clear(); self.rrall.clear()
@@ -440,14 +443,24 @@ class LiveECG:
                 # не се броят, докато сигналът се успокои (иначе нормални удари излизат "слаби", "двойка", "поредица").
                 self._qt_reset(); self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear()
                 self.hist.clear(); self.wrun = self.srun = 0; self.state = ''; self.xrun = 0
-                self.settle = SETTLE_BEATS
-                self._ev(t, 'сигналът се върна', 'ЕКГ се чете отново; изчаквам %d удара да се успокои, преди да броя' % SETTLE_BEATS)
+                self.settle = SETTLE_BEATS; self._sprev = None; self._sn = 0
+                self._ev(t, 'сигналът се върна', 'ЕКГ се чете отново; изчаквам %d равни удара подред, преди да броя' % SETTLE_BEATS)
             self.noise_run = 0; self.bad_signal = False; rr = None; early = False   # първият удар след смущението не се сравнява по време
             base = float(np.median(self.rrn)) if len(self.rrn) >= 4 else None
             amed = float(np.median(self.amp)) if len(self.amp) >= 8 else None
             if len(self.tpl) < 8: corr = 1.0; odd = False
         if getattr(self, 'settle', 0) > 0:                   # успокояване след връщане на сигнала или след прекъсване
-            self.settle -= 1
+            # Докато коланът се намества, върховете са смущения и идват през неравни интервали. Затова не стигат
+            # 6 удара: трябват 6 ПОРЕДНИ с равен интервал (всеки в рамките на 0,8-1,25 от предишния); иначе
+            # смущенията се броят за нормални удари и се обявяват лъжливи "пауза" и "изпуснат удар".
+            rr_ok = rr is not None and 300 < rr < 2000
+            if rr is not None and (not rr_ok or (self._sprev is not None and not (0.8 <= rr / self._sprev <= 1.25))):
+                self.settle = SETTLE_BEATS
+            else:
+                self.settle -= 1
+            self._sprev = rr if rr_ok else None; self._sn += 1
+            if self._sn >= SETTLE_MAX: self.settle = 0
+            if self.settle <= 0: self.quiet_t = t; self._sprev = None; self._sn = 0
             self.hist.append('X'); self.total['X'] += 1; self.last_abs = a
             self.beats.append((t, rr, 'X', 0.0)); self._fin(F, 'X', 2)
             return (t, rr, 'X', 0.0)
@@ -702,9 +715,12 @@ class LiveECG:
         elif self.state == 'бигеминия' and not (s.endswith('WN') or s.endswith('W')): self.state = ''
         elif self.state == 'тригеминия' and s.endswith('NNN'): self.state = ''
         # пауза
-        if rr and rr > 2000 and lab != 'X' and prev != 'X': self._ev(t, 'пауза', '%.1f сек без удар' % (rr / 1000.0))
+        # веднага след връщане на сигнала или след нов образец коланът още се намества: паузите тогава са от пропуснати върхове
+        quiet = any(q is not None and 0 <= t - q < QUIET_SEC for q in (self.quiet_t, self.relearn_t))
+        if 'X' in list(h)[-4:]: quiet = True                # неясни удари точно преди това: смущение, не истинска пауза
+        if rr and rr > 2000 and lab != 'X' and prev != 'X' and not quiet: self._ev(t, 'пауза', '%.1f сек без удар' % (rr / 1000.0))
         b = float(np.median(self.rrn)) if len(self.rrn) >= 4 else None
-        if rr and b and lab == 'N' and prev == 'N' and 1.7 * b < rr < 2.3 * b and rr <= 2000:
+        if rr and b and lab == 'N' and prev == 'N' and 1.7 * b < rr < 2.3 * b and rr <= 2000 and not quiet:
             self._ev(t, 'изпуснат удар', 'пауза колкото два интервала (%.1f сек) между нормални удари' % (rr / 1000.0))
         if rr and lab != 'X' and rr < 6000:
             self.hr10.append(rr)

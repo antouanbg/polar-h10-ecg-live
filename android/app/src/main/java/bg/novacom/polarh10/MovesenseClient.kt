@@ -143,12 +143,12 @@ class MovesenseClient(private val ctx: Context, private val py: Handler, private
                 @Deprecated("стария вид, за Android под 13")
                 override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
                     @Suppress("DEPRECATION") val v = c.value
-                    if (c.uuid == LVL && status == BluetoothGatt.GATT_SUCCESS && v != null && v.isNotEmpty()) setBattery(v[0].toInt() and 0xFF)
+                    if (c.uuid == LVL && status == BluetoothGatt.GATT_SUCCESS && v != null && v.isNotEmpty()) gotBattery(v[0].toInt() and 0xFF)
                     done()
                 }
 
                 override fun onCharacteristicRead(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray, status: Int) {
-                    if (c.uuid == LVL && status == BluetoothGatt.GATT_SUCCESS && value.isNotEmpty()) setBattery(value[0].toInt() and 0xFF)
+                    if (c.uuid == LVL && status == BluetoothGatt.GATT_SUCCESS && value.isNotEmpty()) gotBattery(value[0].toInt() and 0xFF)
                     done()
                 }
             }, BluetoothDevice.TRANSPORT_LE)
@@ -219,7 +219,7 @@ class MovesenseClient(private val ctx: Context, private val py: Handler, private
         main.postDelayed({ if (connected) readBattery() }, 10 * 60 * 1000L)
     }
 
-    private fun setBattery(level: Int) {
+    private fun gotBattery(level: Int) {
         if (level < 0 || level > 100) return
         battery = level; batteryAt = SimpleDateFormat("HH:mm", Locale.US).format(Date())
     }
