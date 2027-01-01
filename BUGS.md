@@ -18,6 +18,7 @@ the fix has not been confirmed on real hardware.
 | O5 | In an hour with many "unclear" beats the burden for that hour is computed on fewer beats. | The hourly figure is less certain. | The count of unclear beats is shown next to it. |
 | O6 | Movesense MD support has only been run against a simulated sensor. | Unknown behaviour on a real device (firmware, units, sample width). | Test when the sensor arrives. |
 | O7 | The database downloaders (`validate_db.py --more-bases`, `vitaldb_download.py`) have only been run against simulated server replies. | A URL or file layout may differ from what the script expects. | First real run will show; the scripts skip what is missing and can be re-run. |
+| O8 | A "run of 3" can be reported inside plain bigeminy when the normal-timed beat between two PVCs has a mixed shape (fusion-like). | Seen 2027-01-01 21:02:51: W (561 ms) - beat at 1185 ms, the time of the normal beat, shape between normal (0.80) and PVC (0.91) - W (561 ms); reported as "run", "accelerated ventricular rhythm 3 beats, 69/min". The learned usual interval was the post-PVC interval (1338 ms), so the middle beat counted as "early". Not a fast run. | Open: a beat that arrives at the normal-beat time inside bigeminy should not extend a run; to be designed and checked on MIT-BIH/INCART first. |
 
 ## Fixed
 
