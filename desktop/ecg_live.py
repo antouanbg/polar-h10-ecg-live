@@ -174,6 +174,10 @@ LiveECG_NF = 41
 # Движение (акселерометър на колана), разсейване на ускорението за секунда в mg: покой е под ~20
 MOTION_ANY = 50.0        # над това: "движение" - събитията се отбелязват като по-несигурни
 REST_MG = 25.0           # под това (медиана за интервала) тялото е в покой: бърз пулс тогава не е от натоварване
+PAIR_MIN_TPL = 8          # толкова единични слаби удара трябват, за да има образец на обичайния слаб
+PAIR_FIRST_MAX = 0.65     # първият от двойката прилича на обичайния слаб по-малко от това
+PAIR_SAME = 0.85          # и двата удара приличат на обичайния слаб поне толкова: двойка с еднаква форма
+PAIR_SECOND_MIN = 0.90    # а вторият е обичайният слаб (иначе образецът не важи и двойката остава)
 MOTION_STRONG = 150.0    # над това: сътресение - за "слаб удар" се иска много сигурен модел
 MOTION_TH = 0.8
 MOTION_EVENTS = ('уязвима зона', 'двойка', 'камерна поредица', 'камерна тахикардия', 'ускорен камерен ритъм', 'продължителна камерна тахикардия', 'бигеминия', 'тригеминия')
@@ -339,6 +343,8 @@ class LiveECG:
         self.srun = 0; self.run_rr = []; self.run_t0 = None; self._sust = False
         self.hr10 = collections.deque(maxlen=10); self.tachy_ms = self.brady_ms = self.irr_ms = 0.0
         self._jq = collections.deque(maxlen=16); self._jump_t = -1e9
+        self.pair_same = 0; self.pair_diff = 0; self._pair_note = ''
+        self.wtpl = collections.deque(maxlen=30); self._wpend = None      # форми на обичайния слаб удар (единични, между два нормални)
         self._tachy_s = self._brady_s = 0.0; self._tachy_on = self._brady_on = False
         self.beats = []                                   # приети удари: (време, интервал ms, етикет, сходство)
         self.noise_run = 0; self.noise_ms = 0.0; self.bad_signal = False
@@ -437,7 +443,7 @@ class LiveECG:
         self._jq.clear()
         self.settle = SETTLE_BEATS; self._sprev = None; self._sn = 0; self.rrn.clear(); self.rr3.clear()         # и пулсът може да е друг след прекъсването
         self._qt_reset()
-        self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.xrun = 0      # след прекъсване коланът може да е преместен: образецът се учи наново
+        self.tpl.clear(); self._wpend = None; self.amp.clear(); self.pol.clear(); self.xrun = 0      # след прекъсване коланът може да е преместен: образецът се учи наново
         self.hist.clear(); self.hr10.clear(); self.rr5.clear(); self.rrall.clear()
         self.wrun = self.srun = 0; self.state = ''; self._fast = self._slow = 0
         self.af_rr.clear(); self.af_p.clear(); self.af_on = False; self.vf_q.clear(); self.vf_on = False
@@ -482,7 +488,7 @@ class LiveECG:
                 # Коланът е бил свален и сложен пак: може да е на друго място или обърнат, а пулсът да е друг.
                 # Старият образец и старият обичаен интервал не важат - всичко се учи наново, а първите удари
                 # не се броят, докато сигналът се успокои (иначе нормални удари излизат "слаби", "двойка", "поредица").
-                self._qt_reset(); self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear()
+                self._qt_reset(); self.tpl.clear(); self._wpend = None; self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear()
                 self.hist.clear(); self.wrun = self.srun = 0; self.state = ''; self.xrun = 0
                 self.settle = SETTLE_BEATS; self._sprev = None; self._sn = 0
                 self._ev(t, 'сигналът се върна', 'ЕКГ се чете отново; изчаквам %d равни удара подред, преди да броя' % SETTLE_BEATS)
@@ -518,7 +524,7 @@ class LiveECG:
             # нормалния удар се е сменила (преместен или обърнат колан, смяна на позата). Образецът се учи наново.
             self.xrun = getattr(self, 'xrun', 0) + 1
             if self.xrun >= 8:
-                self.xrun = 0; self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.relearn_t = t
+                self.xrun = 0; self.tpl.clear(); self._wpend = None; self.amp.clear(); self.pol.clear(); self.relearn_t = t
                 self._qt_reset()
                 self._ev(t, 'нов образец', 'формата на нормалния удар се смени (преместен колан?) - уча я наново')
         elif early and rr < 0.80 * base and 'W' not in list(self.hist)[-2:] and (len(self.rr3) < 3 or rr < 0.85 * float(np.median(self.rr3))): lab = 'S'
@@ -570,9 +576,16 @@ class LiveECG:
         self._xprev = rr if lab == 'X' else None
         if self._xreg >= STUCK_BEATS:
             self._xreg = 0; self._xprev = None; self.xrun = 0
-            self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear(); self._qt_reset()
+            self.tpl.clear(); self._wpend = None; self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear(); self._qt_reset()
             self.relearn_t = t
             self._ev(t, 'нов образец', 'много поредни равни удари излизаха неясни - запомненото беше от смущения; уча наново')
+        # Образец на обичайния слаб удар и проверка на двойките по него (виж _pair_check).
+        if lab == 'W':
+            if self.wrun == 1 and self._wpend is not None: self._pair_check(t, w0, hp, p)
+            self._wpend = (w0.copy(), corr) if self.wrun == 0 else None
+        else:
+            if lab == 'N' and self._wpend is not None: self.wtpl.append(self._wpend[0])
+            self._wpend = None
         self._account(t, rr, lab)
         self.beats.append((t, rr, lab, corr)); self._fin(F, rule, 0)
         return (t, rr, lab, corr)
@@ -723,6 +736,30 @@ class LiveECG:
         if k >= 2 or (wq and wq[2]):                         # единичен удар се поправя мълком; тревогите се отменят с съобщение
             self.on_event(t, 'поправка', 'отменям "%s": това беше начало на смущение (след него сигналът не се чете)' % ('уязвима зона' if k == 1 else wt['kind']))
 
+    def _pair_check(self, t, w0, hp, p):
+        """Формата на двата удара от двойката спрямо образеца на обичайния слаб удар на човека (учи се от единичните
+        слаби между два нормални; под 8 такива бележка няма). Двойката винаги се брои - само се отбелязва дали е
+        с еднаква форма, или първият удар е с друга форма.
+        Пробвано и отхвърлено (01.01.2027): да се отменя двойката, когато първият удар прилича повече на нормалния,
+        а вторият е обичайният слаб ("ранен надкамерен + камерен"). В MIT-BIH и INCART от 33 такива двойки лекарите
+        са отбелязали първия удар като камерен в 20, слят в 6, нормален в 7 и нито веднъж като надкамерен - тоест
+        отмяната щеше да крие истински двойки с различна форма (запис 233). Образецът не се трие при прекъсване."""
+        self._pair_note = ''
+        if len(self.wtpl) < PAIR_MIN_TPL or not self.beats or self.beats[-1][2] != 'W': return
+        wt = np.median(np.array(self.wtpl), axis=0); wt = wt - wt.mean(); wn = np.linalg.norm(wt) or 1.0
+        f = self._wpend[0] - self._wpend[0].mean(); c1w = float(np.dot(f, wt) / ((np.linalg.norm(f) or 1.0) * wn))
+        c2w = -1.0
+        for sh in (-2, -1, 0, 1, 2):
+            w = hp[p - self.PRE + sh:p + self.POST + sh]; w = w - w.mean()
+            c2w = max(c2w, float(np.dot(w, wt) / ((np.linalg.norm(w) or 1.0) * wn)))
+        if c1w >= PAIR_SAME and c2w >= PAIR_SAME:
+            self.pair_same += 1; self._pair_note = '; и двата с формата на обичайния слаб удар (%.2f и %.2f)' % (c1w, c2w)
+        elif c1w < PAIR_FIRST_MAX and c2w >= PAIR_SECOND_MIN:
+            self.pair_diff += 1
+            self._pair_note = '; ПЪРВИЯТ Е С ДРУГА ФОРМА (прилика с обичайния слаб %.2f, с нормалния %.2f), вторият е обичайният слаб (%.2f) - друго огнище, слят или надкамерен удар; по едно отвеждане не се различава' % (c1w, self._wpend[1], c2w)
+        else:
+            self._pair_note = '; форма спрямо обичайния слаб: %.2f и %.2f' % (c1w, c2w)
+
     def _ev(self, t, kind, detail=''):
         if kind in MOTION_EVENTS and self.motion_at(t) >= MOTION_ANY:   # за да се знае, че тревогата е при движение
             detail = (detail + '; ' if detail else '') + 'ПО ВРЕМЕ НА ДВИЖЕНИЕ - по-несигурно'; self.events_motion[kind] += 1
@@ -781,7 +818,7 @@ class LiveECG:
             self.wrun += 1
             if self.wrun == 1: self.run_rr = []; self.run_t0 = t; self._sust = False
             elif rr: self.run_rr.append(rr)
-            if self.wrun == 2: self._ev(t, 'двойка', 'два слаби удара поред (couplet)')
+            if self.wrun == 2: self._ev(t, 'двойка', 'два слаби удара поред (couplet)' + getattr(self, '_pair_note', '')); self._pair_note = ''
             elif self.wrun == 3: self.events['двойка'] -= 1; self._ev(t, 'камерна поредица', '3 или повече слаби удара поред (run)')
             if self.wrun >= 3 and not self._sust and t - self.run_t0 >= 30 and self.run_rr and 60000.0 / (sum(self.run_rr) / len(self.run_rr)) > 100:
                 self._sust = True; self._ev(t, 'продължителна камерна тахикардия', 'над 30 сек - ПОТЪРСИ ЛЕКАР / 112')
@@ -906,7 +943,7 @@ class LiveECG:
         s += ('  | QTc %d ms (QT %d)' % (self.iv['qtc_fridericia'], self.iv['qt'])) if self.iv else '  | QTc ...'
         e = self.events
         extra = []
-        if e['двойка']: extra.append('двойки %d' % e['двойка'])
+        if e['двойка']: extra.append('двойки %d' % e['двойка'] + (' (еднаква форма %d, първият с друга форма %d)' % (self.pair_same, self.pair_diff) if self.pair_same or self.pair_diff else ''))
         if e['камерна поредица']: extra.append('поредици %d' % e['камерна поредица'])
         if self.total['S']: extra.append('ранни с обичайна форма %d' % self.total['S'])
         for k in ('камерна тахикардия', 'ускорен камерен ритъм', 'надкамерна двойка', 'надкамерна поредица', 'тахикардия', 'брадикардия', 'изпуснат удар', 'пауза', 'бърз ритъм', 'бавен ритъм', 'неравен ритъм', 'тригеминия', 'предсърдно мъждене', 'камерно мъждене'):
