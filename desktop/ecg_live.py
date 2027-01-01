@@ -133,6 +133,7 @@ def swings_per_sec(seg, thr=250.0):
 SETTLE_BEATS = 6                                            # толкова равни удара подред трябват след връщане на сигнала, преди да се брои
 SETTLE_MAX = 20                                             # но не повече от толкова удара общо (при бигеминия равни удари няма)
 STUCK_BEATS = 12                                            # толкова поредни равни "неясни" удара = запомненото е грешно, учи се наново
+ARTEFACT_UV = 2500.0                                        # връх над това (и над 3 пъти обичайния размах) е смущение, не удар
 QUIET_SEC = 20.0                                            # толкова секунди след успокояването не се обявяват паузи и изпуснати удари
 OFF_BODY_UV = 10000.0                                       # размах над 10 mV за 2 секунди не е от сърцето
 NOISE_SWINGS = 30.0                                         # над толкова размаха в секунда сигналът не е ЕКГ (чиста ЕКГ: до ~17, колан без контакт: над 50)
@@ -386,7 +387,10 @@ class LiveECG:
             if iv:
                 self.iv = iv
                 if self.iv_max is None or iv['qtc_fridericia'] > self.iv_max['qtc_fridericia']: self.iv_max = dict(iv, at=t)
-                if iv['qtc_fridericia'] >= 480 and not getattr(self, '_qt_warned', False):
+                # тревога за дълъг QTc само ако две поредни измервания (по 20 удара едно след друго) са над прага:
+                # единично измерване може да е сбъркало края на Т-вълната при плаваща нулева линия
+                self._qt_hi = getattr(self, '_qt_hi', 0) + 1 if iv['qtc_fridericia'] >= 480 else 0
+                if self._qt_hi >= 2 and not getattr(self, '_qt_warned', False):
                     self._qt_warned = True; self._ev(t, 'дълъг QTc', 'QTc %d ms по Fridericia (ориентир от едно отвеждане); да се покаже на лекаря' % iv['qtc_fridericia'])
 
     def _qt_reset(self):
@@ -513,6 +517,9 @@ class LiveECG:
                 if mot >= MOTION_STRONG and th < MOTION_TH:
                     if th <= pv < MOTION_TH: self.w_blocked += 1
                     th = MOTION_TH
+                # Размах над 3 пъти обичайния и над 2,5 mV: това не е удар, а скок от електрода (допир, ставане). Моделът
+                # вижда само широк и ранен връх и го взимаше за слаб удар - оттам идваше лъжлива "уязвима зона".
+                if amed and amp > 3 * amed and amp > ARTEFACT_UV: pv = 0.0
                 if pv >= th:
                     lab = 'W'
                     if mot >= MOTION_ANY: self.w_motion += 1

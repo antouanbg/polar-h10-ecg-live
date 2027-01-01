@@ -1,6 +1,6 @@
 # Android
 
-Test build, version 0.6.7. **Not a medical device.**
+Test build, version 0.6.8. **Not a medical device.**
 
 Kotlin app on top of the official Polar BLE SDK. The counting is done by the same Python code and the same trained
 models as the desktop program (`desktop/ecg_live.py`, `pvc_model.json`, `rhythm_model.json`), run inside the app
