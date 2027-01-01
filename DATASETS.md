@@ -51,10 +51,23 @@ page has not been read for the licence yet. This is not legal advice - read the 
 | Public Polar H10 recordings | https://doi.org/10.5281/zenodo.16735771 and Figshare sets "ecg-polar-h10" | same strap, but no beat labels and very large; a small part may be used later as a false-alarm test |
 | PPG-DaLiA, WESAD | https://archive.ics.uci.edu/dataset/495/ppg+dalia , https://archive.ics.uci.edu/dataset/465/wesad+wearable+stress+and+affect+detection | chest ECG of healthy people during activity, no beat labels; candidate false-alarm test under motion |
 | AHA Database | - | not public (paid) |
+| Ningbo First Hospital (idiopathic ventricular arrhythmia) | https://doi.org/10.6084/m9.figshare.c.4668086 | 334 twelve-lead 10-second records labelled by the origin of the arrhythmia, not per beat |
+| PhysioNet/CinC Challenge 2017 | https://physionet.org/content/challenge-2017/1.0.0/ | single-lead handheld device, 9-61 s, labels normal / AF / other / noisy per record; candidate for the atrial-fibrillation model and for a noise test |
+| MedalCare-XL | https://doi.org/10.5281/zenodo.8068944 | synthetic 12-lead records; real noise from NSTDB is already used |
+| MIT-BIH Arrhythmia as CSV (Kaggle) | https://www.kaggle.com/ | the same database as in section 1, in another file format |
 
 ## 4. Catalogues that were searched
 
 - https://github.com/aaekay/ecg-datasets - list of public ECG databases with links and licences (read in full, Dec 2026).
+- https://github.com/vlbthambawita/ECGDatasets - table of 64 public databases by number of leads (read in full, Jan 2027); its single-lead list adds no database with per-beat labels beyond Icentia11k and VitalDB Arrhythmia.
+
+## Independent methods used as a second opinion
+
+[`desktop/second_opinion.py`](desktop/second_opinion.py) replays a recorded file through three published beat detectors from
+NeuroKit2 (MIT licence) - NeuroKit, Pan-Tompkins 1985 and Hamilton 2002 - and reports how many of this program's beats
+each of them also finds, plus an independent estimate of the end of the T wave. None of them separates ventricular
+from normal beats, so this checks beat counting and the QT measurement, not the burden.
+torch_ecg (MIT) was looked at: it provides network architectures and dataset loaders but ships no trained weights.
 
 ## Notes
 
