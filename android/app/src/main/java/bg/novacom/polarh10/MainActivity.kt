@@ -65,6 +65,12 @@ class MainActivity : Activity() {
     private lateinit var vSrcBtn: TextView
     private lateinit var vMsBtn: TextView
     private var shownEvents = ""
+    private var stripIdx = 0                              // коя лента се гледа (0 = най-новата)
+    private var stripAnalysis = false
+    private var shownStrips = ""
+    private lateinit var vStripTitle: TextView
+    private lateinit var vStripInfo: TextView
+    private lateinit var strip: StripView
 
     private lateinit var vTime: TextView
     private lateinit var vVer: TextView
@@ -204,7 +210,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); else -> buildMain() }
+        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); "strips" -> buildStrips(); else -> buildMain() }
     }
 
     private fun buildMain() {
@@ -288,9 +294,72 @@ class MainActivity : Activity() {
         val legend = tv("ЗЕЛЕНО СПОКОЙНО · ЖЪЛТО ВНИМАНИЕ · ЧЕРВЕНО ЗА ЛЕКАРЯ", 15f, DIM); legend.gravity = Gravity.CENTER
         root.addView(legend)
         val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+        btns.addView(button("[ ЛЕНТИ ]") { stripIdx = 0; stripAnalysis = false; show("strips") })
         btns.addView(button("[ НАЗАД ]") { show("main") })
         root.addView(btns)
         setContentView(root)
+    }
+
+    /** Страница "Ленти": 12 секунди ЕКГ около всяка тревога, с етикетите на ударите и бутон за оценка дали е смущение. */
+    private fun buildStrips() {
+        val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+        header(root, "ЛЕНТИ НА ТРЕВОГИТЕ")
+        root.addView(sep())
+        vStripTitle = tv("", 20f, G); vStripTitle.setLineSpacing(dp(3f).toFloat(), 1f)
+        root.addView(vStripTitle)
+        strip = StripView(this, G, DIM, Y, RED, font, resources.displayMetrics.density)
+        strip.layoutParams = LinearLayout.LayoutParams(MATCH, dp(170f)).also { it.topMargin = dp(6f) }
+        root.addView(strip)
+        root.addView(sep())
+        vStripInfo = tv("", 18f, G); vStripInfo.setLineSpacing(dp(3f).toFloat(), 1f)
+        val sc = ScrollView(this); sc.addView(vStripInfo)
+        sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+        root.addView(sc)
+        root.addView(sep())
+        val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
+        b1.addView(button("[ < ПО-НОВА ]") { if (stripIdx > 0) { stripIdx--; stripAnalysis = false; shownStrips = ""; refresh() } })
+        b1.addView(button("[ АНАЛИЗИРАЙ ]") { stripAnalysis = true; shownStrips = ""; refresh() })
+        b1.addView(button("[ ПО-СТАРА > ]") { stripIdx++; stripAnalysis = false; shownStrips = ""; refresh() })
+        root.addView(b1)
+        val b2 = LinearLayout(this); b2.orientation = LinearLayout.HORIZONTAL
+        b2.addView(button("[ НАЗАД ]") { show("events") })
+        root.addView(b2)
+        setContentView(root)
+    }
+
+    private fun refreshStrips() {
+        val raw = EcgService.stripsJson
+        val key = raw.hashCode().toString() + ":" + stripIdx + ":" + stripAnalysis
+        if (key == shownStrips) return
+        shownStrips = key
+        val arr = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
+        if (arr.length() == 0) {
+            vStripTitle.text = "НЯМА ТРЕВОГИ В ТОЗИ ЗАПИС"; vStripTitle.setTextColor(G)
+            vStripInfo.text = "ЛЕНТА СЕ ПАЗИ ЗА ВСЯКА ДВОЙКА, СЕРИЯ, ПАУЗА, УДАР В УЯЗВИМА ЗОНА И ДЪЛЪГ QTC."
+            strip.set(IntArray(0), FloatArray(0), arrayOf(), 0f, 130); return
+        }
+        if (stripIdx >= arr.length()) stripIdx = arr.length() - 1
+        val o = arr.optJSONObject(stripIdx) ?: return
+        val kind = o.optString("kind"); val gone = o.optBoolean("withdrawn")
+        vStripTitle.text = ((stripIdx + 1).toString() + " ОТ " + arr.length() + " · " + o.optString("t") + "  " + kind + (if (gone) "  (ОТМЕНЕНА ОТ ПРОГРАМАТА)" else "")).uppercase()
+        vStripTitle.setTextColor(if (gone) Y else colorOf(kind))
+        val e = o.optJSONArray("ecg") ?: JSONArray(); val d = IntArray(e.length()) { e.optInt(it) }
+        val bs = o.optJSONArray("beats") ?: JSONArray()
+        val offs = FloatArray(bs.length()) { (bs.optJSONArray(it)?.optDouble(0) ?: 0.0).toFloat() }
+        val labs = Array(bs.length()) { bs.optJSONArray(it)?.optString(1) ?: "" }
+        strip.set(d, offs, labs, o.optDouble("ev_off").toFloat(), o.optInt("hz", 130))
+        val sb = StringBuilder()
+        val det = o.optString("detail"); if (det.isNotEmpty()) sb.append(det.uppercase()).append("\n")
+        sb.append("ЛЕНТА 12 СЕК · ЧЕРТАТА Е МОМЕНТЪТ НА ТРЕВОГАТА\nН НОРМАЛЕН · С СЛАБ · Р РАНЕН · ? НЕЯСЕН\n")
+        if (stripAnalysis) {
+            sb.append("\nОЦЕНКА: ").append(o.optString("verdict").uppercase()).append("\n")
+            val why = o.optJSONArray("why") ?: JSONArray()
+            for (i in 0 until why.length()) sb.append("· ").append(why.optString(i).uppercase()).append("\n")
+            val pose = o.optString("pose")
+            if (pose.isNotEmpty()) sb.append("ПОЗА: ").append(pose.uppercase()).append(" · ДВИЖЕНИЕ ").append(o.optInt("move")).append(" MG\n")
+            sb.append("\nОРИЕНТИР ОТ ЕДНО ОТВЕЖДАНЕ, НЕ ДИАГНОЗА. ЛЕНТИТЕ ВЛИЗАТ В ЗАПИСА ОТ [ ЗАПИСИ ].")
+        } else sb.append("\nНАТИСНИ [ АНАЛИЗИРАЙ ] ЗА ОЦЕНКА ДАЛИ Е СМУЩЕНИЕ.")
+        vStripInfo.text = sb
     }
 
     /** Страница "Сензори": двата сензора един до друг, включване на втория и избор кой да се вижда на главния екран. */
@@ -379,6 +448,7 @@ class MainActivity : Activity() {
         vTime.text = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         if (page == "events") { refreshEvents(); return }
         if (page == "sensors") { refreshSensors(); return }
+        if (page == "strips") { refreshStrips(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
         val msView = src == "ms" && EcgService.msEnabled        // главният екран показва втория сензор
         val o = try { JSONObject(if (msView) EcgService.msStateJson else EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
@@ -389,7 +459,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.6.8 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.7.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -498,6 +568,45 @@ class MainActivity : Activity() {
                 ui.post { Toast.makeText(this, "Не успях да подготвя файла: " + e.message, Toast.LENGTH_LONG).show() }
             }
         }.start()
+    }
+}
+
+/** Лента около тревога: кривата, буква над всеки удар и пунктирана черта в момента на тревогата. */
+class StripView(context: Context, g: Int, private val dim: Int, private val yel: Int, private val red: Int, font: Typeface, private val d1: Float) : View(context) {
+    private var data: IntArray = IntArray(0)
+    private var offs: FloatArray = FloatArray(0)
+    private var labs: Array<String> = arrayOf()
+    private var ev = 0f
+    private var hz = 130
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = g; style = Paint.Style.STROKE; strokeWidth = 2f }
+    private val mark = Paint().apply { color = dim; style = Paint.Style.STROKE; strokeWidth = 1.5f * d1; pathEffect = DashPathEffect(floatArrayOf(6f * d1, 5f * d1), 0f) }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font; textSize = 17f * d1; textAlign = Paint.Align.CENTER }
+    private val path = Path()
+
+    init { setLayerType(View.LAYER_TYPE_SOFTWARE, null) }
+
+    fun set(d: IntArray, o: FloatArray, l: Array<String>, e: Float, h: Int) { data = d; offs = o; labs = l; ev = e; hz = if (h > 0) h else 130; invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        val n = data.size; if (n < 2) return
+        val w = width.toFloat(); val h = height.toFloat(); val top = 22f * d1
+        // мащаб по 1-99-ия процентил: един голям скок да не смачка цялата лента (той се реже отгоре и отдолу)
+        val s = data.sortedArray(); val lo = s[(n * 0.01f).toInt()]; val hi = s[minOf(n - 1, (n * 0.99f).toInt())]
+        val span = maxOf(600, hi - lo).toFloat() * 1.25f; val mid = (hi + lo) / 2f
+        path.reset()
+        for (i in 0 until n) {
+            val x = w * i / (n - 1)
+            val y = (top + (h - top) / 2f - (data[i] - mid) / span * (h - top)).coerceIn(top, h)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        canvas.drawPath(path, line)
+        val dur = n.toFloat() / hz
+        val xe = w * ev / dur; canvas.drawLine(xe, top, xe, h, mark)
+        for (i in offs.indices) {
+            val l = if (i < labs.size) labs[i] else ""
+            txt.color = when (l) { "W" -> red; "X" -> yel; "S" -> yel; else -> dim }
+            canvas.drawText(when (l) { "W" -> "С"; "X" -> "?"; "S" -> "Р"; else -> "Н" }, (w * offs[i] / dur).coerceIn(8f * d1, w - 8f * d1), 17f * d1, txt)
+        }
     }
 }
 

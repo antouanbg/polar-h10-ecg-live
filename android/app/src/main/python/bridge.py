@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.6.8'
+VERSION = '0.7.0'
 HZ = E.HZ
 PREFIX = 'PolarH10'                 # начало на името на файловете; второто копие на моста (bridge_ms) го сменя на Movesense
 S = {}
@@ -22,7 +22,8 @@ def start(out_dir, record):
     stop()
     S.clear()
     S.update(events=[], t0=time.time(), samples=0, rr_ok=[], rr_prev=None, calm=[], irreg=False, pulse=None,
-             acc=[], acc_t=None, move=0.0, pose='', files=[], record=bool(record), gaps=0, err='', hr=[], hw=[], hb=None)
+             acc=[], acc_t=None, move=0.0, pose='', files=[], record=bool(record), gaps=0, err='', hr=[], hw=[], hb=None,
+             pend=[], strips=[], strips_n=0, gap_t=None)
     S['live'] = E.LiveECG(on_event=_event)
     if record:
         stamp = dt.datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -30,6 +31,7 @@ def start(out_dir, record):
         for key, name, header in (('f_ecg', 'ecg', ['time', 'ecg_uV']), ('f_beat', 'beats', ['time', 'rr_ms', 'beat', 'similarity']),
                                   ('f_ev', 'events', ['time', 'event', 'detail']), ('f_acc', 'acc', ['time', 'x_mg', 'y_mg', 'z_mg', 'move_sd_mg', 'pose'])):
             p = os.path.join(day, '%s_%s_%s.csv' % (PREFIX, name, stamp)); S[key] = _open(p, header); S['files'].append(p)
+        p = os.path.join(day, '%s_strips_%s.jsonl' % (PREFIX, stamp)); S['f_strip'] = open(p, 'w', encoding='utf-8'); S['files'].append(p)   # лентите около тревогите
     _event(time.time(), 'начало на записа', '')
     return json.dumps(S['files'])
 
@@ -40,6 +42,10 @@ def stop():
             try: S[key][0].close()
             except Exception: pass
             S.pop(key, None)
+    if 'f_strip' in S:
+        try: S['f_strip'].close()
+        except Exception: pass
+        S.pop('f_strip', None)
 
 
 def files():
@@ -54,6 +60,45 @@ def _event(t, kind, detail=''):
     S['events'].append((t, kind, detail)); del S['events'][:-400]
     if 'f_ev' in S:
         S['f_ev'][1].writerow([_ts(t), kind, detail]); S['f_ev'][0].flush()
+    if kind in E.ALARM_KINDS: S['pend'].append([t, kind, detail, False])         # лентата се прави след 6 сек, за да има и какво следва
+    elif kind == 'поправка':                                 # програмата сама е отменила последната тревога
+        for q in S['pend'][-1:]: q[3] = True
+        if not S['pend'] and S['strips'] and t - S['strips'][-1]['epoch'] < 20: S['strips'][-1]['withdrawn'] = True; S['strips_n'] += 1
+
+
+STRIP_BEFORE = 6.0; STRIP_AFTER = 6.0
+
+
+def _make_strips(t_now):
+    """Лента от 12 сек около всяка тревога (6 преди, 6 след), с етикетите на ударите и проверка дали прилича на смущение."""
+    L = S['live']
+    while S['pend'] and t_now - S['pend'][0][0] >= STRIP_AFTER:
+        t, kind, detail, withdrawn = S['pend'].pop(0)
+        buf = L.buf; n = len(buf)
+        i1 = n - int(round((t_now - (t + STRIP_AFTER)) * HZ)); i0 = i1 - int(round((STRIP_BEFORE + STRIP_AFTER) * HZ))
+        if i1 <= 0 or i1 - max(0, i0) < HZ * 4: continue
+        i0 = max(0, i0); x = [int(v) for v in buf[i0:i1]]; t_start = t + STRIP_AFTER - len(x) / HZ
+        beats = [[round(b[0] - t_start, 2), b[2]] for b in L.beats[-60:] if t_start <= b[0] <= t + STRIP_AFTER]
+        usual = statistics.median(L.amp) if len(L.amp) >= 8 else None
+        gp = S.get('gap_t'); had_gap = bool(gp and t_start - 2 <= gp <= t + STRIP_AFTER)
+        try: verdict, why = E.strip_check(x, [(o, l) for o, l in beats], t - t_start, usual, L.motion_at(t), had_gap)
+        except Exception as ex: verdict, why = 'няма оценка', ['%s: %s' % (type(ex).__name__, ex)]
+        rec = dict(epoch=t, t=dt.datetime.fromtimestamp(t).strftime('%H:%M:%S'), date=dt.datetime.fromtimestamp(t).strftime('%Y-%m-%d'), kind=kind, detail=detail,
+                   hz=HZ, ev_off=round(t - t_start, 2), ecg=x, beats=beats, verdict=verdict, why=why, withdrawn=bool(withdrawn),
+                   pose=S.get('pose', ''), move=round(S.get('move', 0.0), 0))
+        S['strips'].append(rec); del S['strips'][:-40]; S['strips_n'] += 1
+        if 'f_strip' in S:
+            try: S['f_strip'].write(json.dumps(rec, ensure_ascii=False) + '\n'); S['f_strip'].flush()
+            except Exception: pass
+
+
+def strips_n():
+    return int(S.get('strips_n', 0))
+
+
+def strips():
+    """Лентите около тревогите, най-новите първи."""
+    return json.dumps(S.get('strips', [])[::-1], ensure_ascii=False)
 
 
 def events_all():
@@ -83,7 +128,7 @@ def note(kind, detail=''):
 
 def gap():
     if 'live' in S:
-        S['live'].gap(); S['gaps'] += 1; S['t_last'] = None; S['rr_ok'] = []; S['rr_prev'] = None; S['calm'] = []; S['irreg'] = False; S['pulse'] = None
+        S['gap_t'] = time.time(); S['live'].gap(); S['gaps'] += 1; S['t_last'] = None; S['rr_ok'] = []; S['rr_prev'] = None; S['calm'] = []; S['irreg'] = False; S['pulse'] = None
 
 
 def _pulse_gate(rr):
@@ -122,6 +167,7 @@ def feed(samples, t_last):
             if 'f_beat' in S: S['f_beat'][1].writerow([_ts(bt), int(round(rr)) if rr else '', names[lab], '%.2f' % corr])
             if rr and lab != 'X' and 250 < rr < 3000: _pulse_gate(rr)
             _hr_point(bt, rr, lab)
+        if S['pend']: _make_strips(t_last)
     except Exception as ex:                                # сметките никога не бива да спират записа
         S['err'] = '%s: %s' % (type(ex).__name__, ex)
 

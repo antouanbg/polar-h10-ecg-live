@@ -47,6 +47,7 @@ class EcgService : Service() {
         @Volatile var running: Boolean = false
         @Volatile var filesJson: String = "[]"
         @Volatile var eventsJson: String = "[]"
+        @Volatile var stripsJson: String = "[]"          // лентите около тревогите (обновява се само при нова лента)
         // втори сензор (Movesense MD) - включва се от страницата "Сензори"; изключен по подразбиране
         @Volatile var msEnabled: Boolean = false
         @Volatile var msStateJson: String = "{\"ready\":false}"
@@ -109,6 +110,7 @@ class EcgService : Service() {
             try {
                 val b = Python.getInstance().getModule("bridge")
                 filesJson = b.callAttr("start", out, true).toString()
+                stripsSeen = -1; stripsJson = "[]"
                 bridge = b
             } catch (e: Throwable) {
                 conn = "грешка в сметките: " + (e.message ?: e.toString())
@@ -147,6 +149,8 @@ class EcgService : Service() {
         }
     }
 
+    private var stripsSeen = -1
+
     private fun tick() {
         if (stopped) return
         try {
@@ -155,6 +159,8 @@ class EcgService : Service() {
                 stateJson = b.callAttr("state").toString()
                 filesJson = b.callAttr("files").toString()
                 eventsJson = b.callAttr("events_all").toString()
+                val sn = b.callAttr("strips_n").toInt()
+                if (sn != stripsSeen) { stripsSeen = sn; stripsJson = b.callAttr("strips").toString() }
             }
             val m = bridgeMs; val c = ms
             if (m != null) {

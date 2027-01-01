@@ -283,6 +283,37 @@ ACCURACY = [
 ]
 
 
+ALARM_KINDS = ('двойка', 'камерна поредица', 'камерна тахикардия', 'продължителна камерна тахикардия', 'ускорен камерен ритъм',
+               'пауза', 'изпуснат удар', 'уязвима зона', 'дълъг QTc')
+
+
+def strip_check(x, beats, ev_off, usual_uv, motion_mg=0.0, had_gap=False):
+    """Проверка на лента около тревога: прилича ли на истинско събитие или на смущение.
+    x - отчетите (микроволти); beats - [(секунда от началото на лентата, етикет)]; ev_off - на коя секунда е тревогата;
+    usual_uv - обичайният размах на удара. Връща (оценка, [причини]). Това е ориентир, не диагноза."""
+    x = np.asarray(x, dtype=float); why = []; bad = 0
+    w = int(0.3 * HZ); step = max(1, w // 3); big = 0.0
+    for i in range(0, max(1, len(x) - w), step):
+        seg = x[i:i + w]; big = max(big, float(seg.max() - seg.min()))
+    usual = float(usual_uv) if usual_uv else 0.0
+    if usual and big > max(2.0 * ARTEFACT_UV, 6.0 * usual):
+        bad += 2; why.append('скок от %.1f mV при обичаен удар %.1f mV - смущение от електрода (допир, ставане)' % (big / 1000.0, 2 * usual / 1000.0))
+    elif usual and big > max(ARTEFACT_UV, 4.0 * usual):
+        bad += 1; why.append('връх от %.1f mV при обичаен удар %.1f mV - по-голям от нормален удар' % (big / 1000.0, 2 * usual / 1000.0))
+    near = [l for o, l in beats if abs(o - ev_off) <= 4.0]
+    nx = near.count('X')
+    if nx >= 3: bad += 2; why.append('%d неясни удара до 4 сек около тревогата - сигналът не се чете' % nx)
+    elif nx >= 1: bad += 1; why.append('%d неясен удар до тревогата' % nx)
+    if had_gap: bad += 2; why.append('прекъсване на връзката с колана в лентата')
+    if motion_mg >= MOTION_STRONG: bad += 1; why.append('движение на тялото в същия момент (%d mg)' % round(motion_mg))
+    if len(x) > HZ:                                             # плаваща нулева линия: бавни колебания, по-големи от самия удар
+        slow = movavg(x, int(0.6 * HZ)); drift = float(np.percentile(slow, 98) - np.percentile(slow, 2))
+        if usual and drift > 3.0 * usual: bad += 1; why.append('нулевата линия плава с %.1f mV' % (drift / 1000.0))
+    if bad >= 2: return 'вероятно смущение', why
+    if bad == 1: return 'несигурно', why
+    return 'чиста лента - покажи я на лекаря', ['няма скокове, неясни удари, движение или прекъсване около тревогата']
+
+
 class LiveECG:
     PRE = int(0.10 * HZ); POST = int(0.22 * HZ)
 
