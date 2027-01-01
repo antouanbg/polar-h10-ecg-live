@@ -71,6 +71,9 @@ page has not been read for the licence yet. This is not legal advice - read the 
 NeuroKit2 (MIT licence) - NeuroKit, Pan-Tompkins 1985 and Hamilton 2002 - and reports how many of this program's beats
 each of them also finds, plus an independent estimate of the end of the T wave. None of them separates ventricular
 from normal beats, so this checks beat counting and the QT measurement, not the burden.
+The same script has a third, classical counter: a beat found by the NeuroKit detector counts as ventricular when it is
+premature (under 85 % of the usual interval), wide (QRS at least 1.25 times the usual width) and followed by a pause.
+It shares nothing with this program's detector, templates or model.
 torch_ecg (MIT) was looked at: it provides network architectures and dataset loaders but ships no trained weights.
 
 ## Notes
