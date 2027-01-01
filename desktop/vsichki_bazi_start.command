@@ -1,6 +1,6 @@
 #!/bin/bash
 # Сваля наведнъж всички бази, които още липсват за обучението и проверките (списъкът е в DATASETS.md):
-#   1) от physionet.org: edb, sddb, ltafdb, ltstdb, butqdb, cudb, noise-holter-database (около 14 GB);
+#   1) от physionet.org: edb, sddb, ltafdb, ltstdb, butqdb, cudb, noise-holter-database, qtdb, afdb, stdb (около 15 GB);
 #   2) VitalDB Arrhythmia от api.vitaldb.net (на диска под 1 GB, изтеглят се няколко GB);
 #   3) CPSC 2020 (един архив).
 # Всичко отива в ~/.polar-h10-validation. Може да отнеме няколко часа; компютърът не заспива, докато върви.

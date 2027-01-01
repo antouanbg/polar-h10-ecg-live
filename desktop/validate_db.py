@@ -241,7 +241,10 @@ MORE_BASES = (('edb', 'European ST-T: 90 записа по 2 ч, 250 Hz, с ра
               ('ltstdb', 'Long-Term ST: 86 записа по 21-24 ч, 250 Hz, с разчетени удари', 5.5),
               ('butqdb', 'BUT QDB: 18 записа по 24+ ч от носим уред, 1000 Hz, с оценка на качеството на сигнала (без разчетени удари)', 3.5),
               ('cudb', 'CU Ventricular Tachyarrhythmia: 35 къси записа с камерно трептене и мъждене, 250 Hz (за детектора на ритми)', 0.01),
-              ('noise-holter-database', 'Noise Holter Database: 6255 къси отрязъка от холтери на 258 души, с разчетени удари и оценка на шума', 0.1))
+              ('noise-holter-database', 'Noise Holter Database: 6255 къси отрязъка от холтери на 258 души, с разчетени удари и оценка на шума', 0.1),
+              ('qtdb', 'QT Database: 105 откъса по 15 мин с ръчно отбелязани начало и край на P, QRS и T - за проверка на мерения QT', 0.1),
+              ('afdb', 'MIT-BIH Atrial Fibrillation: 25 записа по 10 ч, 250 Hz, с отбелязани ритми (за детектора на предсърдно мъждене)', 0.7),
+              ('stdb', 'MIT-BIH ST Change: 28 записа при натоварване, 360 Hz, с разчетени удари', 0.05))
 
 
 def _from_zip(db, dest):
@@ -277,7 +280,7 @@ def download_more_bases(data, names=None):
             recs = [r for r in recs if r.endswith('_ECG')]
         for i, r in enumerate(recs):
             got = False
-            for e in (('.hea', '.dat', '@ANN') if db == 'butqdb' else ('.hea', '.atr', '.dat') if db == 'noise-holter-database' else ('.hea', '.atr', '.ari', '.dat')):
+            for e in (('.hea', '.dat', '@ANN') if db == 'butqdb' else ('.hea', '.atr', '.dat') if db == 'noise-holter-database' else ('.hea', '.atr', '.q1c', '.pu', '.dat') if db == 'qtdb' else ('.hea', '.atr', '.qrs', '.dat') if db == 'afdb' else ('.hea', '.atr', '.ari', '.dat')):
                 if e == '@ANN': r, e = r[:-4] + '_ANN', '.csv'
                 pth = os.path.join(dest, r + e); os.makedirs(os.path.dirname(pth), exist_ok=True)
                 if os.path.exists(pth) and os.path.getsize(pth) > 0: total += os.path.getsize(pth); got = True; continue
@@ -343,7 +346,7 @@ def main():
     ap.add_argument('--data', default=os.path.expanduser('~/.polar-h10-validation'), help='къде да се пазят свалените бази')
     ap.add_argument('--rhythm-bases', action='store_true', help='само свали VFDB и извадка от CPSC 2021 (за камерно и предсърдно мъждене)')
     ap.add_argument('--beat-bases', action='store_true', help='само свали ltdb, svdb, nsrdb и nstdb (още бази за ударите, ~0,9 GB)')
-    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази: edb sddb ltafdb ltstdb butqdb cudb noise-holter-database (без имена - всичките, около 14 GB)')
+    ap.add_argument('--more-bases', nargs='*', metavar='БАЗА', help='само свали още бази: edb sddb ltafdb ltstdb butqdb cudb noise-holter-database qtdb afdb stdb (без имена - всичките, около 15 GB)')
     ap.add_argument('--out', default=os.path.join(HERE, 'VALIDATION_results.json'))
     a = ap.parse_args()
     if a.more_bases is not None:
