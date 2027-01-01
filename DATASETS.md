@@ -53,7 +53,7 @@ page has not been read for the licence yet. This is not legal advice - read the 
 | AHA Database | - | not public (paid) |
 | Ningbo First Hospital (idiopathic ventricular arrhythmia) | https://doi.org/10.6084/m9.figshare.c.4668086 | 334 twelve-lead 10-second records labelled by the origin of the arrhythmia, not per beat |
 | PhysioNet/CinC Challenge 2017 | https://physionet.org/content/challenge-2017/1.0.0/ | single-lead handheld device, 9-61 s, labels normal / AF / other / noisy per record; candidate for the atrial-fibrillation model and for a noise test |
-| MedalCare-XL | https://doi.org/10.5281/zenodo.8068944 | synthetic 12-lead records; real noise from NSTDB is already used |
+| MedalCare-XL | on Zenodo (link not checked) | synthetic 12-lead records; real noise from NSTDB is already used |
 | MIT-BIH Arrhythmia as CSV (Kaggle) | https://www.kaggle.com/ | the same database as in section 1, in another file format |
 
 ## 4. Catalogues that were searched
