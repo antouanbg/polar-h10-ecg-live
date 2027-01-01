@@ -103,7 +103,8 @@ G, Y, R, C, W, DIM, B, X0 = '\x1b[92m', '\x1b[93m', '\x1b[91m', '\x1b[96m', '\x1
 #         поредица, след която веднага идват неясни удари, се отменя и ударите ѝ стават "неясни".
 #   2.7.6 Поправка: и единичен слаб удар, след който веднага идват неясни удари, се отменя (беше начало на смущение);
 #         така отпада и лъжлива "уязвима зона" в началото на смущение.
-VERSION = '2.7.6'
+#   2.7.7 При "уязвима зона" числото на пулса остава видимо до червения надпис (екранът изглеждаше застинал за 1 мин).
+VERSION = '2.7.7'
 _CODE = [os.path.join(os.path.dirname(os.path.abspath(__file__)), f) for f in ('polar_h10_read.py', 'ecg_live.py', 'pvc_model.json', 'rhythm_model.json', 'movesense_gsp.py', 'movesense_source.py')]
 
 
@@ -513,7 +514,7 @@ class Recorder:
         if lv and getattr(lv, 'bad_signal', False):            # свален колан / без контакт: пулсът от колана не е верен
             L.append(_row('Пулс', '-  (коланът не е на тялото)', Y, True))
         elif lv and self.conn_ok and lv.ront_t is not None and lv.last_t is not None and lv.last_t - lv.ront_t < 60:
-            L.append(_row('Пулс', '\u25cf  неравномерен - В УЯЗВИМА ЗОНА, да се провери', R, True))
+            L.append(_row('Пулс', (('%d /мин  ' % hr) if hr is not None else '') + '\u25cf  неравномерен - В УЯЗВИМА ЗОНА, да се провери', R, True))
         elif self.irreg and self.conn_ok:
             L.append(_row('Пулс', '\u25cf  неравномерен импулс', R, True))
         else:

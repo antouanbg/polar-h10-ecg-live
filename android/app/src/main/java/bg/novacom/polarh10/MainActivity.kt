@@ -389,7 +389,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.6.6 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.6.7 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -401,7 +401,9 @@ class MainActivity : Activity() {
         vPose.text = if (pose.isEmpty()) "-" else pose.uppercase()
         val bad = o.optBoolean("bad_signal")
         if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f); vPulse.setTextColor(Y) }
-        else if (o.optBoolean("ront_recent")) { vPulse.text = "● НЕРАВНОМЕРЕН - В УЯЗВИМА ЗОНА, ДА СЕ ПРОВЕРИ"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f); vPulse.setTextColor(RED) }
+        else if (o.optBoolean("ront_recent")) {              // числото остава видимо, за да не изглежда екранът застинал
+            vPulse.text = (if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН") + "  ● В УЯЗВИМА ЗОНА, ДА СЕ ПРОВЕРИ"
+            vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17f); vPulse.setTextColor(RED) }
         else if (o.optBoolean("irregular")) { vPulse.text = "● НЕРАВНОМЕРЕН ИМПУЛС"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20f); vPulse.setTextColor(RED) }
         else {
             vPulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
