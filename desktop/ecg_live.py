@@ -173,6 +173,7 @@ def _load_model():
 LiveECG_NF = 41
 # Движение (акселерометър на колана), разсейване на ускорението за секунда в mg: покой е под ~20
 MOTION_ANY = 50.0        # над това: "движение" - събитията се отбелязват като по-несигурни
+REST_MG = 25.0           # под това (медиана за интервала) тялото е в покой: бърз пулс тогава не е от натоварване
 MOTION_STRONG = 150.0    # над това: сътресение - за "слаб удар" се иска много сигурен модел
 MOTION_TH = 0.8
 MOTION_EVENTS = ('уязвима зона', 'двойка', 'камерна поредица', 'камерна тахикардия', 'ускорен камерен ритъм', 'продължителна камерна тахикардия', 'бигеминия', 'тригеминия')
@@ -284,7 +285,7 @@ ACCURACY = [
 
 
 ALARM_KINDS = ('двойка', 'камерна поредица', 'камерна тахикардия', 'продължителна камерна тахикардия', 'ускорен камерен ритъм',
-               'пауза', 'изпуснат удар', 'уязвима зона', 'дълъг QTc')
+               'пауза', 'изпуснат удар', 'уязвима зона', 'дълъг QTc', 'тахикардия в покой', 'внезапна тахикардия')
 
 
 def strip_check(x, beats, ev_off, usual_uv, motion_mg=0.0, had_gap=False):
@@ -337,6 +338,7 @@ class LiveECG:
         self._fast = self._slow = 0; self._irr_on = False; self._pending = 0
         self.srun = 0; self.run_rr = []; self.run_t0 = None; self._sust = False
         self.hr10 = collections.deque(maxlen=10); self.tachy_ms = self.brady_ms = self.irr_ms = 0.0
+        self._jq = collections.deque(maxlen=16); self._jump_t = -1e9
         self._tachy_s = self._brady_s = 0.0; self._tachy_on = self._brady_on = False
         self.beats = []                                   # приети удари: (време, интервал ms, етикет, сходство)
         self.noise_run = 0; self.noise_ms = 0.0; self.bad_signal = False
@@ -432,6 +434,7 @@ class LiveECG:
         """Прекъсване на сигнала: следващият удар не се сравнява по време с последния преди прекъсването.
         Броячите и образецът на удара се пазят."""
         self.buf = np.zeros(0); self.done_to = self.seen; self.last_abs = None; self._pending = 0
+        self._jq.clear()
         self.settle = SETTLE_BEATS; self._sprev = None; self._sn = 0; self.rrn.clear(); self.rr3.clear()         # и пулсът може да е друг след прекъсването
         self._qt_reset()
         self.tpl.clear(); self.amp.clear(); self.pol.clear(); self.xrun = 0      # след прекъсване коланът може да е преместен: образецът се учи наново
@@ -738,6 +741,13 @@ class LiveECG:
         i = bisect.bisect_left(self._mot_t, t - 1.5); j = bisect.bisect_right(self._mot_t, t + 1.5)
         return max(self._mot_v[i:j]) if j > i else 0.0
 
+    def motion_median(self, t0, t1):
+        """Обичайното движение в интервала (медиана на секундните стойности, mg); None, ако няма данни от акселерометъра."""
+        if not self._mot_t: return None
+        import bisect
+        i = bisect.bisect_left(self._mot_t, t0); j = bisect.bisect_right(self._mot_t, t1)
+        return float(np.median(self._mot_v[i:j])) if j - i >= 3 else None
+
     def use_motion_file(self, ecg_path, start, t0=0.0):
         """При повторение на запис: чете файла PolarH10_acc_* до файла с ЕКГ. start - начало на записа (datetime),
         t0 - часът, който feed получава за началото. Без такъв файл нищо не се променя."""
@@ -820,8 +830,26 @@ class LiveECG:
                 elif h < 95: self._tachy_s = 0.0; self._tachy_on = False
                 if h < 50: self.brady_ms += rr; self._brady_s += rr / 1000.0
                 elif h > 55: self._brady_s = 0.0; self._brady_on = False
-                if self._tachy_s >= 30 and not self._tachy_on: self._tachy_on = True; self._ev(t, 'тахикардия', 'пулс над 100/мин за 30 сек (сега %d/мин)' % round(h))
+                if self._tachy_s >= 30 and not self._tachy_on:
+                    # Бърз пулс при движение е очакван (натоварване). Същият пулс в покой не е - отделно събитие, за лекаря.
+                    self._tachy_on = True; mv = self.motion_median(t - 30.0, t)
+                    if mv is None: self._ev(t, 'тахикардия', 'пулс над 100/мин за 30 сек (сега %d/мин)' % round(h))
+                    elif mv < REST_MG: self._ev(t, 'тахикардия в покой', 'пулс над 100/мин за 30 сек БЕЗ движение (сега %d/мин, движение %d mg) - да се провери по лентата' % (round(h), round(mv)))
+                    else: self._ev(t, 'тахикардия', 'пулс над 100/мин за 30 сек при движение (сега %d/мин, движение %d mg) - очаквано при натоварване' % (round(h), round(mv)))
                 if self._brady_s >= 60 and not self._brady_on: self._brady_on = True; self._ev(t, 'брадикардия', 'пулс под 50/мин за 1 мин (сега %d/мин)' % round(h))
+        # Внезапно ускорение: пулсът скача за един удар и остава бърз. Синусовият пулс при натоварване се качва постепенно;
+        # пристъпните тахикардии започват изведнъж. Гледат се само ясни удари; при движение не се вдига тревога.
+        if rr and lab != 'X' and rr < 3000:
+            q = self._jq; q.append(rr); self._jx = 0
+            if len(q) == 16 and t - self._jump_t > 120.0:
+                before = sorted(list(q)[:9])[4]; last = list(q)[10:]; first = list(q)[9]
+                if before > 0 and max(last) < 0.75 * before and sum(last) / 6.0 < 545 and first < 0.80 * before:
+                    mv = self.motion_median(t - 6.0, t); self._jump_t = t
+                    if mv is None or mv < REST_MG:
+                        self._ev(t, 'внезапна тахикардия', 'пулсът скочи от %d на %d/мин за един-два удара%s - да се провери по лентата' % (round(60000.0 / before), round(60000.0 * 6 / sum(last)), ' БЕЗ движение' if mv is not None else ''))
+        elif lab == 'X':                                     # един неясен удар не прекъсва следенето; три поредни - да
+            self._jx = getattr(self, '_jx', 0) + 1
+            if self._jx >= 3: self._jq.clear()
         if rr and self._irr_on: self.irr_ms += rr
         if rr: self._af_check(t, rr)
         # бърз / бавен ритъм (по истинския брой удари)
