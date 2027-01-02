@@ -8,7 +8,7 @@
 # Връзката и стойностите на живо са потвърдени на истински пръстен на 02.01.2027.
 import csv, datetime as dt, json, os, time
 
-VERSION = '0.12.1'
+VERSION = '0.12.2'
 REQUEST_HEX = 'aa17e8000000001b'
 PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
 SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"
@@ -182,9 +182,14 @@ def _summarize(path, points=360):
     n = len(ts)
     if n < 5: return None
     worn = 0.0; lt90 = 0.0; drops = {3: 0, 4: 0}; cur = {3: None, 4: None}; win = []; prev = None
+    depth = {'3': 0, '4': 0, '5-6': 0, '7-9': 0, '10+': 0}; deep = [None]            # спадове по дълбочина (най-дълбоката точка на всеки спад)
+    def close():
+        d = deep[0]; deep[0] = None
+        if d is None: return
+        depth['3' if d < 4 else '4' if d < 5 else '5-6' if d < 7 else '7-9' if d < 10 else '10+'] += 1
     for t, s in zip(ts, sp):
         dtm = min(t - prev, 2 * PERIOD + 1) if prev is not None else PERIOD
-        if prev is not None and t - prev > 60: win = []; cur = {3: None, 4: None}          # прекъсване: нов прозорец
+        if prev is not None and t - prev > 60: win = []; cur = {3: None, 4: None}; close()  # прекъсване: нов прозорец
         prev = t; worn += dtm
         if s < LOW: lt90 += dtm
         win.append((t, s))
@@ -194,7 +199,11 @@ def _summarize(path, points=360):
             if base - s >= th:
                 if cur[th] is None: cur[th] = [t, False]
                 if not cur[th][1] and t - cur[th][0] + dtm >= DROP_MIN: cur[th][1] = True; drops[th] += 1
-            else: cur[th] = None
+                if th == 3 and cur[th][1]: cur[th].append(base - s); deep[0] = max(cur[th][2:])
+            else:
+                if th == 3: close()
+                cur[th] = None
+    close()
     hours = worn / 3600.0; step = max(STEP, (ts[-1] - ts[0]) / float(points)); series = []; pser = []; b0 = ts[0]; low = 0; ps = 0; pn = 0
     for t, s, p in zip(ts, sp, pu):
         while t - b0 >= step: series.append(low); pser.append(int(round(ps / float(pn))) if pn else 0); b0 += step; low = 0; ps = 0; pn = 0
@@ -203,7 +212,7 @@ def _summarize(path, points=360):
     series.append(low); pser.append(int(round(ps / float(pn))) if pn else 0)
     return dict(start=_ts(ts[0]), end=_ts(ts[-1]), worn_min=int(worn / 60), mean=round(sum(sp) / float(n), 1), min=min(sp), sec_lt90=int(lt90),
                 odi4=(round(drops[4] / hours, 1) if hours >= 0.25 else None), odi3=(round(drops[3] / hours, 1) if hours >= 0.25 else None),
-                drops4=drops[4], pulse_mean=int(round(sum(pu) / float(n))), half_pulse_pct=round(100.0 * sum(1 for p in pu if p < HALF_PULSE) / n, 1),
+                drops4=drops[4], drops3=drops[3], depth=depth, pulse_mean=int(round(sum(pu) / float(n))), half_pulse_pct=round(100.0 * sum(1 for p in pu if p < HALF_PULSE) / n, 1),
                 series=series, pulse_series=pser, pulse_min=min(pu), pulse_max=max(pu), step=int(round(step)))
 
 

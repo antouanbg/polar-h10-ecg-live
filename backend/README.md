@@ -49,3 +49,10 @@ The tests use an artificial ECG (the repository holds no recordings of people). 
 Checked on 2027-01-02: two real recordings give the same beat and weak-beat counts as the desktop replay
 (36325 / 1971 and 24072 / 2264). **Not checked:** the Docker images and compose file were written but not built
 or run; PostgreSQL was not exercised (tests run on SQLite).
+
+## Planned for the oxygen part of the reports (requested 2027-01-02)
+
+Per ring recording, as in the app's O2 history page: time worn, mean and lowest oxygen, time under 90 %,
+total drops, drops per hour (3 % and 4 %), and **drops by depth** (3 %, 4 %, 5-6 %, 7-9 %, 10 %+, by the deepest
+point of each drop), plus pulse mean and range. Same method as `android/app/src/main/python/bridge_o2.py` (`_summarize`).
+The vendor's "O2 Score" is proprietary and is not reproduced.

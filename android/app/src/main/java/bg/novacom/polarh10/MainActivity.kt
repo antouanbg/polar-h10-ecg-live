@@ -537,7 +537,7 @@ class MainActivity : Activity() {
 
     private fun histLine(o: JSONObject): String =
         o.optString("start").substring(5, 16).replace("-", ".") + "  " + (o.optInt("worn_min") / 60) + ":" + String.format(Locale.US, "%02d", o.optInt("worn_min") % 60) + " Ч  СР " +
-            dec(o, "mean", "%") + "  МИН " + num(o, "min", "%") + "  СПАД " + dec(o, "odi4")
+            dec(o, "mean", "%") + "  МИН " + num(o, "min", "%") + "  СПАДОВЕ " + o.optInt("drops3") + " (" + dec(o, "odi4") + "/Ч)"
 
     private fun refreshO2Hist() {
         if (o2Hist.length() == 0) {
@@ -551,12 +551,14 @@ class MainActivity : Activity() {
         sb.append("\nНОСЕН ").append(o.optInt("worn_min") / 60).append(" Ч ").append(o.optInt("worn_min") % 60).append(" МИН")
         sb.append("\nКИСЛОРОД: СРЕДЕН ").append(dec(o, "mean", "%")).append(" · НАЙ-НИСЪК ").append(num(o, "min", "%")).append(" · ПОД 90%: ").append(o.optInt("sec_lt90")).append(" СЕК")
         sb.append("\nСПАДОВЕ НА ЧАС: 4% ").append(dec(o, "odi4")).append(" · 3% ").append(dec(o, "odi3")).append("  (ОБЩО 4%: ").append(o.optInt("drops4")).append(")")
+        val dp0 = o.optJSONObject("depth")
+        if (dp0 != null) sb.append("\nСПАДОВЕ ПО ДЪЛБОЧИНА (ОБЩО ").append(o.optInt("drops3")).append("): 3%: ").append(dp0.optInt("3")).append(" · 4%: ").append(dp0.optInt("4")).append(" · 5–6%: ").append(dp0.optInt("5-6")).append(" · 7–9%: ").append(dp0.optInt("7-9")).append(" · 10%+: ").append(dp0.optInt("10+"))
         sb.append("\nПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" (").append(num(o, "pulse_min")).append("–").append(num(o, "pulse_max")).append(") · ПОД 48 (ОРИЕНТИР) ").append(dec(o, "half_pulse_pct", "%"))
         if (o2HistState == "зареждам") sb.append("\nОБНОВЯВАМ ...")
         vHistInfo.text = sb
         val sr = o.optJSONArray("series")
         if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); val pr = o.optJSONArray("pulse_series"); val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i); histGraph.set(a, o.optInt("step", 10), pa) }
-        val list = StringBuilder("ВСИЧКИ ЗАПИСИ (НАЧАЛО · НОСЕН · СРЕДЕН · НАЙ-НИСЪК · СПАДОВЕ 4% НА ЧАС)\n")
+        val list = StringBuilder("ВСИЧКИ ЗАПИСИ (НАЧАЛО · НОСЕН · СРЕДЕН · НАЙ-НИСЪК · СПАДОВЕ ОБЩО И 4% НА ЧАС)\n")
         for (i in 0 until o2Hist.length()) { val x = o2Hist.optJSONObject(i) ?: continue; list.append(if (i == o2HistIdx) "> " else "  ").append(histLine(x)).append("\n") }
         list.append("\nСПАДОВЕТЕ СА ПО СОБСТВЕН МЕТОД И НЕ СА СРАВНИМИ С ДРУГИ УРЕДИ. ПРЕСЯВАНЕ, НЕ ДИАГНОЗА.")
         vHistList.text = list
@@ -622,7 +624,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.12.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.12.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -682,7 +684,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.12.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.12.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
