@@ -105,7 +105,7 @@ class EcgService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "ЕКГ на живо", NotificationManager.IMPORTANCE_LOW))
         val n: Notification = NotificationCompat.Builder(this, CHANNEL)
-            .setContentTitle("Polar H10 ЕКГ")
+            .setContentTitle("Rithmo")
             .setContentText("следи и записва")
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setOngoing(true)
