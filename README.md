@@ -6,7 +6,7 @@ bigeminy, couplets and runs, rhythm alerts, and a Holter-style PDF report. Open 
 | Platform | Folder | Status |
 |---|---|---|
 | PC / Mac (Python; macOS, Linux, Windows) | [desktop/](desktop/) | working, version 2.11.0 |
-| Android (Kotlin + the same Python engine) | [android/](android/) | test build, version 0.12.2 - [download the APK](https://github.com/antouanbg/polar-h10-ecg-live/releases/tag/android-latest) |
+| Android (Kotlin + the same Python engine) | [android/](android/) | test build, version 0.13.0 - [download the APK](https://github.com/antouanbg/polar-h10-ecg-live/releases/tag/android-latest) |
 | iOS (Swift) | [ios/](ios/) | planned |
 | Second sensor: Movesense MD | [movesense/](movesense/) | driver written and tested against a simulated sensor only; off by default; sensor ordered |
 | Third sensor: Wellue/Viatom O2Ring (oxygen) | [android/](android/) (`O2RingClient.kt`, `bridge_o2.py`) | live SpO2, pulse, drops and low-oxygen events on a third screen; own files `O2Ring_*.csv`; protocol taken from [viatom-ble](https://github.com/ecostech/viatom-ble) (MIT); connection and live values confirmed on a real O2Ring on 2027-01-02; history page with graphs for all stored ring recordings; off by default; not a reference for bigeminy |

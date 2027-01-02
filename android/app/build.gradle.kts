@@ -12,8 +12,8 @@ android {
         applicationId = "bg.novacom.polarh10"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30
-        versionName = "0.12.2"
+        versionCode = 31
+        versionName = "0.13.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     buildTypes {

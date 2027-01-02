@@ -72,14 +72,22 @@ class MainActivity : Activity() {
     private lateinit var vO2Last: TextView
     private lateinit var o2Graph: O2View
     private var o2Hist = JSONArray()                      // записите от пръстена в паметта на телефона, най-новите първи
-    private var o2HistIdx = 0
-    private var o2HistState = ""                          // "" | "зареждам" | съобщение за грешка
+    private var ecgHist = JSONArray()                     // ЕКГ записите (Polar H10, Movesense) в паметта на телефона
+    private var histKind = "ecg"                          // "ecg" | "o2"
+    private var histIdx = 0
+    private var histDetail = false                        // false = списък, true = подробности за един запис
+    private var histState = ""                            // "" | "зареждам" | съобщение за грешка
+    private var shownHist = ""
+    private lateinit var histRows: LinearLayout
+    private var autoRotate = false                        // сам сменя екраните между свързаните сензори
+    private var rotateAt = 0L
     private lateinit var vHistInfo: TextView
     private lateinit var vHistList: TextView
     private lateinit var histGraph: O2View
     private lateinit var vS1: TextView
     private lateinit var vS2: TextView
     private lateinit var vSrcBtn: TextView
+    private lateinit var vRotBtn: TextView
     private lateinit var vMsBtn: TextView
     private var shownEvents = ""
     private var stripIdx = 0                              // коя лента се гледа (0 = най-новата)
@@ -114,6 +122,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         src = getSharedPreferences("cfg", 0).getString("src", "h10") ?: "h10"
+        autoRotate = getSharedPreferences("cfg", 0).getBoolean("autorotate", false)
         font = try { resources.getFont(bg.novacom.polarh10.R.font.handjet) } catch (_: Throwable) { Typeface.MONOSPACE }
         buildUi()
         if (missing().isEmpty()) startEcg() else requestPermissions(missing().toTypedArray(), 1)
@@ -228,7 +237,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); "strips" -> buildStrips(); "o2hist" -> buildO2Hist(); else -> if (o2View()) buildO2() else buildMain() }
+        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); "strips" -> buildStrips(); "hist" -> buildHist(); else -> if (o2View()) buildO2() else buildMain() }
     }
 
     private fun buildMain() {
@@ -277,6 +286,7 @@ class MainActivity : Activity() {
         btns.addView(vStop)
         btns.addView(button("[ СЪБИТИЯ ]") { show("events") })
         btns.addView(button("[ ЗАПИСИ ]") { share() })
+        btns.addView(button("[ ИСТОРИЯ ]") { openHist(if (o2View()) "o2" else "ecg") })
         btns.addView(button("[ СЕНЗОРИ ]") { show("sensors") })
         right.addView(btns)
         val foot = tv("ВЪПРОСИ: support@novacom.bg", 15f, DIM); foot.gravity = Gravity.CENTER; foot.maxLines = 1; foot.setPadding(0, dp(6f), 0, 0)
@@ -314,6 +324,7 @@ class MainActivity : Activity() {
         root.addView(legend)
         val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
         btns.addView(button("[ ЛЕНТИ ]") { stripIdx = 0; stripAnalysis = false; show("strips") })
+        btns.addView(button("[ ИСТОРИЯ ]") { openHist(if (o2View()) "o2" else "ecg") })
         btns.addView(button("[ НАЗАД ]") { show("main") })
         root.addView(btns)
         setContentView(root)
@@ -419,7 +430,12 @@ class MainActivity : Activity() {
         b2.addView(vSrcBtn)
         b2.addView(button("[ НАЗАД ]") { show("main") })
         val b3 = LinearLayout(this); b3.orientation = LinearLayout.HORIZONTAL
-        b3.addView(button("[ O2: ИСТОРИЯ И ГРАФИКИ ]") { openO2Hist() })
+        b3.addView(button("[ ИСТОРИЯ: ЕКГ ]") { openHist("ecg") })
+        b3.addView(button("[ ИСТОРИЯ: O2 ]") { openHist("o2") })
+        val b4 = LinearLayout(this); b4.orientation = LinearLayout.HORIZONTAL
+        vRotBtn = button("") { autoRotate = !autoRotate; getSharedPreferences("cfg", 0).edit().putBoolean("autorotate", autoRotate).apply(); rotateAt = 0L; refresh() }
+        b4.addView(vRotBtn)
+        root.addView(b4)
         root.addView(b3)
         root.addView(b2)
         setContentView(root)
@@ -455,6 +471,7 @@ class MainActivity : Activity() {
         vS3.text = o2Text()
         vS3.setTextColor(if (!EcgService.o2Enabled) DIM else if (EcgService.o2Conn.startsWith("свързан")) G else Y)
         vO2Btn.text = if (o2Wanted()) "[ O2RING: ВКЛ ]" else "[ O2RING: ИЗКЛ ]"
+        vRotBtn.text = if (autoRotate) "[ X ] АВТОСМЯНА НА ЕКРАНИТЕ (10 СЕК)" else "[   ] АВТОСМЯНА НА ЕКРАНИТЕ"
         vSrcBtn.text = if (src == "ms" && msWanted()) "[ ЕКРАН: MOVESENSE ]" else if (src == "o2" && o2Wanted()) "[ ЕКРАН: O2 ]" else "[ ЕКРАН: POLAR H10 ]"
     }
 
@@ -462,6 +479,19 @@ class MainActivity : Activity() {
 
     /** Главният екран показва кислорода, когато е избран "ЕКРАН: O2" и пръстенът е включен. */
     private fun o2View(): Boolean = src == "o2" && o2Wanted()
+
+    /** Автосмяна: на главния екран през 10 сек минава към следващия СВЪРЗАН сензор. Ръчният избор от "Сензори" остава запомнен. */
+    private fun rotate() {
+        val now = System.currentTimeMillis()
+        if (rotateAt == 0L) { rotateAt = now + 10000; return }
+        if (now < rotateAt) return
+        rotateAt = now + 10000
+        val on = mapOf("h10" to EcgService.conn.startsWith("свързан"), "ms" to (EcgService.msEnabled && EcgService.msConn.startsWith("свързан")), "o2" to (EcgService.o2Enabled && EcgService.o2Conn.startsWith("свързан")))
+        if (on.values.count { it } < 2) return
+        val order = listOf("h10", "ms", "o2"); var i = order.indexOf(src); if (i < 0) i = 0
+        for (k in 0 until 3) { i = (i + 1) % 3; if (on[order[i]] == true) break }
+        if (order[i] != src) { src = order[i]; show("main") }
+    }
 
     /** Включва или изключва търсенето на пръстена за кислород, без да се пипа записът от ЕКГ сензорите. */
     private fun toggleO2() {
@@ -492,76 +522,139 @@ class MainActivity : Activity() {
         return sb
     }
 
-    // ---------- история на кислорода ----------
-    private fun openO2Hist() { o2HistIdx = 0; show("o2hist"); loadO2Hist() }
+    // ---------- история: ЕКГ записите (Polar H10, Movesense) и записите от пръстена ----------
+    private fun openHist(kind: String) { histKind = kind; histIdx = 0; histDetail = false; show("hist"); loadHist() }
+    private fun histArr(): JSONArray = if (histKind == "o2") o2Hist else ecgHist
 
-    /** Чете всички файлове от пръстена в паметта на телефона (във фон; готовите се смятат веднъж). */
-    private fun loadO2Hist() {
-        if (o2HistState == "зареждам") return
-        o2HistState = "зареждам"
+    /** Чете готовите файлове в паметта на телефона (във фон; завършените записи се смятат веднъж). */
+    private fun loadHist() {
+        if (histState == "зареждам") return
+        histState = "зареждам"
         val dir = (getExternalFilesDir(null) ?: filesDir).absolutePath
+        val live = JSONArray()
+        for (js in listOf(EcgService.filesJson, EcgService.msFilesJson)) try { val a = JSONArray(js); for (i in 0 until a.length()) live.put(a.optString(i)) } catch (_: Throwable) { }
         Thread {
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                val js = Python.getInstance().getModule("bridge_o2").callAttr("history", dir).toString()
-                ui.post { o2Hist = JSONArray(js); o2HistState = ""; if (o2HistIdx >= o2Hist.length()) o2HistIdx = 0; if (page == "o2hist") refresh() }
-            } catch (e: Throwable) { ui.post { o2HistState = "ГРЕШКА: " + (e.message ?: e.toString()); if (page == "o2hist") refresh() } }
+                val py = Python.getInstance()
+                val o2 = py.getModule("bridge_o2").callAttr("history", dir).toString()
+                val ecg = py.getModule("history_ecg").callAttr("history", dir, live.toString()).toString()
+                ui.post { o2Hist = JSONArray(o2); ecgHist = JSONArray(ecg); histState = ""; if (histIdx >= histArr().length()) histIdx = 0; shownHist = ""; if (page == "hist") refresh() }
+            } catch (e: Throwable) { ui.post { histState = "ГРЕШКА: " + (e.message ?: e.toString()); shownHist = ""; if (page == "hist") refresh() } }
         }.start()
     }
 
-    private fun buildO2Hist() {
+    private fun buildHist() {
         val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
-        header(root, "O2 ИСТОРИЯ")
+        header(root, if (histKind == "o2") "O2 ИСТОРИЯ" else "ЕКГ ИСТОРИЯ")
         root.addView(sep())
-        vHistInfo = tv("", 18f, G); vHistInfo.setLineSpacing(dp(2f).toFloat(), 1f); root.addView(vHistInfo)
-        histGraph = O2View(this, G, DIM, Y, font, dp(1f).toFloat())
-        histGraph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(250f))
-        root.addView(histGraph)
-        root.addView(sep())
-        vHistList = tv("", 17f, G); vHistList.setLineSpacing(dp(2f).toFloat(), 1f)
-        val sc = ScrollView(this); sc.addView(vHistList)
-        sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
-        root.addView(sc)
-        root.addView(sep())
-        val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
-        b1.addView(button("[ < ПО-НОВ ]") { if (o2HistIdx > 0) { o2HistIdx--; refresh() } })
-        b1.addView(button("[ ПО-СТАР > ]") { if (o2HistIdx < o2Hist.length() - 1) { o2HistIdx++; refresh() } })
-        root.addView(b1)
-        val b2 = LinearLayout(this); b2.orientation = LinearLayout.HORIZONTAL
-        b2.addView(button("[ ОБНОВИ ]") { loadO2Hist() })
-        b2.addView(button("[ ЗАПИСИ ]") { share() })
-        b2.addView(button("[ НАЗАД ]") { show("main") })
-        root.addView(b2)
+        shownHist = ""
+        if (histDetail) {
+            vHistInfo = tv("", 17f, G); vHistInfo.setLineSpacing(dp(2f).toFloat(), 1f); root.addView(vHistInfo)
+            histGraph = O2View(this, G, DIM, Y, font, dp(1f).toFloat()); histGraph.burden = histKind != "o2"
+            histGraph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(230f))
+            root.addView(histGraph)
+            root.addView(sep())
+            vHistList = tv("", 16f, G); vHistList.setLineSpacing(dp(2f).toFloat(), 1f)
+            val sc = ScrollView(this); sc.addView(vHistList)
+            sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+            root.addView(sc)
+            root.addView(sep())
+            val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
+            b1.addView(button("[ < ПО-НОВ ]") { if (histIdx > 0) { histIdx--; shownHist = ""; refresh() } })
+            b1.addView(button("[ ПО-СТАР > ]") { if (histIdx < histArr().length() - 1) { histIdx++; shownHist = ""; refresh() } })
+            b1.addView(button("[ СПИСЪК ]") { histDetail = false; show("hist") })
+            root.addView(b1)
+        } else {
+            vHistInfo = tv("", 16f, DIM); vHistInfo.setLineSpacing(dp(2f).toFloat(), 1f); root.addView(vHistInfo)
+            histRows = column()
+            val sc = ScrollView(this); sc.addView(histRows)
+            sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+            root.addView(sc)
+            root.addView(sep())
+            val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
+            b1.addView(button(if (histKind == "o2") "[ КЪМ ЕКГ ]" else "[ КЪМ O2 ]") { histKind = if (histKind == "o2") "ecg" else "o2"; histIdx = 0; show("hist") })
+            b1.addView(button("[ ОБНОВИ ]") { loadHist() })
+            root.addView(b1)
+            val b2 = LinearLayout(this); b2.orientation = LinearLayout.HORIZONTAL
+            b2.addView(button("[ ЗАПИСИ ]") { share() })
+            b2.addView(button("[ НАЗАД ]") { show("main") })
+            root.addView(b2)
+        }
         setContentView(root)
     }
 
-    private fun histLine(o: JSONObject): String =
-        o.optString("start").substring(5, 16).replace("-", ".") + "  " + (o.optInt("worn_min") / 60) + ":" + String.format(Locale.US, "%02d", o.optInt("worn_min") % 60) + " Ч  СР " +
-            dec(o, "mean", "%") + "  МИН " + num(o, "min", "%") + "  СПАДОВЕ " + o.optInt("drops3") + " (" + dec(o, "odi4") + "/Ч)"
+    private fun hm(min: Int): String = (min / 60).toString() + ":" + String.format(Locale.US, "%02d", min % 60) + " Ч"
+    private fun day(o: JSONObject): String = o.optString("start").substring(8, 10) + "." + o.optString("start").substring(5, 7) + " " + o.optString("start").substring(11, 16) + "–" + o.optString("end").substring(11, 16)
 
-    private fun refreshO2Hist() {
-        if (o2Hist.length() == 0) {
-            vHistInfo.text = if (o2HistState == "зареждам") "ЧЕТА ЗАПИСИТЕ ..." else if (o2HistState.isNotEmpty()) o2HistState else "ОЩЕ НЯМА ЗАПИСИ ОТ ПРЪСТЕНА В ТОЗИ ТЕЛЕФОН."
-            vHistList.text = ""; return
+    /** Ред в списъка: като картите в приложението на пръстена - час, после трите главни числа. */
+    private fun histRowText(o: JSONObject): String =
+        if (histKind == "o2") day(o) + (if (o.optBoolean("live")) "  (ТЕКУЩ)" else "") + "\n  СРЕДЕН " + dec(o, "mean", "%") + " · НАЙ-НИСЪК " + num(o, "min", "%") + " · СПАДОВЕ " + o.optInt("drops3") + " · " + hm(o.optInt("worn_min"))
+        else day(o) + "  " + o.optString("sensor").uppercase(Locale.ROOT) + (if (o.optBoolean("live")) "  (ТЕКУЩ)" else "") + "\n  ТОВАР " + String.format(Locale.US, "%.2f", o.optDouble("burden")).replace('.', ',') + "% · СЛАБИ " + o.optInt("weak") + " ОТ " + o.optInt("beats") + " · ПУЛС " + num(o, "pulse_mean") + " · " + hm(o.optInt("rec_min"))
+
+    private fun refreshHist() {
+        val arr = histArr()
+        val sig = histKind + histDetail + histIdx + "/" + arr.length() + histState + (arr.optJSONObject(0)?.optString("end") ?: "")
+        if (sig == shownHist) return
+        shownHist = sig
+        val empty = if (histState == "зареждам") "ЧЕТА ЗАПИСИТЕ ..." else if (histState.isNotEmpty()) histState else if (histKind == "o2") "ОЩЕ НЯМА ЗАПИСИ ОТ ПРЪСТЕНА В ТОЗИ ТЕЛЕФОН." else "ОЩЕ НЯМА ЕКГ ЗАПИСИ В ТОЗИ ТЕЛЕФОН."
+        if (!histDetail) {
+            vHistInfo.text = if (arr.length() == 0) empty else arr.length().toString() + " ЗАПИСА · ДОКОСНИ РЕД ЗА ПОДРОБНОСТИ" + (if (histState == "зареждам") " · ОБНОВЯВАМ ..." else "")
+            histRows.removeAllViews()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val alarm = histKind != "o2" && o.optInt("alarms_n") > 0
+                val r = tv(histRowText(o) + (if (alarm) "\n  ТРЕВОГИ " + o.optInt("alarms_n") + " (ВИЖ ЛЕНТИТЕ)" else ""), 17f, if (alarm) Y else G)
+                r.setLineSpacing(dp(2f).toFloat(), 1f); r.setPadding(0, dp(8f), 0, dp(8f))
+                r.isClickable = true; r.setOnClickListener { histIdx = i; histDetail = true; show("hist") }
+                histRows.addView(r); histRows.addView(sep())
+            }
+            return
         }
-        val o = o2Hist.optJSONObject(o2HistIdx) ?: return
+        val o = arr.optJSONObject(histIdx)
+        if (o == null) { vHistInfo.text = empty; vHistList.text = ""; return }
         val sb = StringBuilder()
-        sb.append((o2HistIdx + 1).toString()).append(" ОТ ").append(o2Hist.length()).append(" · ").append(o.optString("start").substring(0, 16)).append(" – ").append(o.optString("end").substring(11, 16))
+        sb.append((histIdx + 1).toString()).append(" ОТ ").append(arr.length()).append(" · ").append(o.optString("start").substring(0, 16)).append(" – ").append(o.optString("end").substring(11, 16))
         if (o.optBoolean("live")) sb.append("  (ТЕКУЩИЯТ)")
-        sb.append("\nНОСЕН ").append(o.optInt("worn_min") / 60).append(" Ч ").append(o.optInt("worn_min") % 60).append(" МИН")
-        sb.append("\nКИСЛОРОД: СРЕДЕН ").append(dec(o, "mean", "%")).append(" · НАЙ-НИСЪК ").append(num(o, "min", "%")).append(" · ПОД 90%: ").append(o.optInt("sec_lt90")).append(" СЕК")
-        sb.append("\nСПАДОВЕ НА ЧАС: 4% ").append(dec(o, "odi4")).append(" · 3% ").append(dec(o, "odi3")).append("  (ОБЩО 4%: ").append(o.optInt("drops4")).append(")")
-        val dp0 = o.optJSONObject("depth")
-        if (dp0 != null) sb.append("\nСПАДОВЕ ПО ДЪЛБОЧИНА (ОБЩО ").append(o.optInt("drops3")).append("): 3%: ").append(dp0.optInt("3")).append(" · 4%: ").append(dp0.optInt("4")).append(" · 5–6%: ").append(dp0.optInt("5-6")).append(" · 7–9%: ").append(dp0.optInt("7-9")).append(" · 10%+: ").append(dp0.optInt("10+"))
-        sb.append("\nПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" (").append(num(o, "pulse_min")).append("–").append(num(o, "pulse_max")).append(") · ПОД 48 (ОРИЕНТИР) ").append(dec(o, "half_pulse_pct", "%"))
-        if (o2HistState == "зареждам") sb.append("\nОБНОВЯВАМ ...")
-        vHistInfo.text = sb
-        val sr = o.optJSONArray("series")
-        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); val pr = o.optJSONArray("pulse_series"); val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i); histGraph.set(a, o.optInt("step", 10), pa) }
-        val list = StringBuilder("ВСИЧКИ ЗАПИСИ (НАЧАЛО · НОСЕН · СРЕДЕН · НАЙ-НИСЪК · СПАДОВЕ ОБЩО И 4% НА ЧАС)\n")
-        for (i in 0 until o2Hist.length()) { val x = o2Hist.optJSONObject(i) ?: continue; list.append(if (i == o2HistIdx) "> " else "  ").append(histLine(x)).append("\n") }
-        list.append("\nСПАДОВЕТЕ СА ПО СОБСТВЕН МЕТОД И НЕ СА СРАВНИМИ С ДРУГИ УРЕДИ. ПРЕСЯВАНЕ, НЕ ДИАГНОЗА.")
-        vHistList.text = list
+        val list = StringBuilder()
+        if (histKind == "o2") {
+            sb.append("\nНОСЕН ").append(hm(o.optInt("worn_min")))
+            sb.append("\nКИСЛОРОД: СРЕДЕН ").append(dec(o, "mean", "%")).append(" · НАЙ-НИСЪК ").append(num(o, "min", "%")).append(" · ПОД 90%: ").append(o.optInt("sec_lt90")).append(" СЕК")
+            sb.append("\nПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" (").append(num(o, "pulse_min")).append("–").append(num(o, "pulse_max")).append(") · ПОД 48 (ОРИЕНТИР) ").append(dec(o, "half_pulse_pct", "%"))
+            val d = o.optJSONObject("depth")
+            list.append("СПАДОВЕ ОБЩО: ").append(o.optInt("drops3")).append("\nНА ЧАС: С 3% ").append(dec(o, "odi3")).append(" · С 4% ").append(dec(o, "odi4"))
+            if (d != null) {
+                list.append("\n\nПО ДЪЛБОЧИНА (НАЙ-ДЪЛБОКАТА ТОЧКА НА СПАДА)")
+                for ((k, name) in listOf("3" to "3%", "4" to "4%", "5-6" to "5–6%", "7-9" to "7–9%", "10+" to "10% И ПОВЕЧЕ")) list.append("\n  ").append(name.padEnd(13)).append(d.optInt(k))
+            }
+            list.append("\n\nСПАД = ПОНЕ 3% ПОД НАЙ-ВИСОКОТО ОТ ПОСЛЕДНИТЕ 2 МИН, ПОНЕ 12 СЕК. СОБСТВЕН МЕТОД, НЕ Е СРАВНИМ С ДРУГИ УРЕДИ. ПРЕСЯВАНЕ, НЕ ДИАГНОЗА.")
+        } else {
+            sb.append("  ").append(o.optString("sensor").uppercase(Locale.ROOT))
+            sb.append("\nТОВАР ").append(String.format(Locale.US, "%.2f", o.optDouble("burden")).replace('.', ',')).append("% · СЛАБИ ").append(o.optInt("weak")).append(" ОТ ").append(o.optInt("beats")).append(" УДАРА")
+            sb.append("\nЗАПИСАНО ").append(hm(o.optInt("rec_min"))).append(" · ПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" (").append(num(o, "pulse_min")).append("–").append(num(o, "pulse_max")).append(")")
+            sb.append("\nСЦЕПЛЕНИЕ ").append(if (o.isNull("coupling")) "-" else o.optInt("coupling").toString() + " MS").append(" · РАННИ С ОБИЧАЙНА ФОРМА ").append(o.optInt("early")).append(" · НЕЯСНИ ").append(o.optInt("unclear"))
+            val al = o.optJSONObject("alarms")
+            if (al != null && al.length() > 0) {
+                list.append("ТРЕВОГИ (НЕПРОВЕРЕНИ - ВИЖ ЛЕНТИТЕ):")
+                for (k in al.keys()) list.append("\n  ").append(k.uppercase(Locale.ROOT)).append(": ").append(al.optInt(k))
+                list.append("\n\n")
+            }
+            list.append("ПО ЧАСОВЕ\nЧАС         УДАРИ  СЛАБИ  ТОВАР  ПУЛС")
+            val hs = o.optJSONArray("hourly")
+            if (hs != null) for (i in 0 until hs.length()) {
+                val h = hs.optJSONObject(i) ?: continue
+                list.append("\n").append(h.optString("h").padEnd(11)).append(h.optInt("beats").toString().padStart(6)).append(h.optInt("weak").toString().padStart(7))
+                    .append((String.format(Locale.US, "%.1f", h.optDouble("pct")).replace('.', ',') + "%").padStart(7)).append(num(h, "pulse").padStart(6))
+            }
+            list.append("\n\nТОВАР = СЛАБИ УДАРИ ОТ ВСИЧКИ РАЗПОЗНАТИ. ОРИЕНТИР ОТ ЕДНО ОТВЕЖДАНЕ, НЕ ДИАГНОЗА.")
+        }
+        vHistInfo.text = sb; vHistList.text = list
+        val sr = o.optJSONArray("series"); val pr = o.optJSONArray("pulse_series")
+        if (sr != null) {
+            val a = IntArray(sr.length()); for (i in a.indices) a[i] = sr.optInt(i)
+            val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i)
+            histGraph.set(a, o.optInt("step", 10), pa)
+        }
     }
 
     /** Трети екран: кислород от пръстена. Не брои удари; "пулс под 48" е само ориентир за бигеминия. */
@@ -597,11 +690,9 @@ class MainActivity : Activity() {
         btns.addView(vStop)
         btns.addView(button("[ СЪБИТИЯ ]") { show("events") })
         btns.addView(button("[ ЗАПИСИ ]") { share() })
+        btns.addView(button("[ ИСТОРИЯ ]") { openHist(if (o2View()) "o2" else "ecg") })
         btns.addView(button("[ СЕНЗОРИ ]") { show("sensors") })
         right.addView(btns)
-        val btns2 = LinearLayout(this); btns2.orientation = LinearLayout.HORIZONTAL
-        btns2.addView(button("[ ИСТОРИЯ И ГРАФИКИ ]") { openO2Hist() })
-        right.addView(btns2)
         if (land) {
             val cols = LinearLayout(this); cols.orientation = LinearLayout.HORIZONTAL
             left.layoutParams = LinearLayout.LayoutParams(0, MATCH, 1f).also { it.marginEnd = dp(18f) }
@@ -624,7 +715,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.12.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.13.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -672,7 +763,8 @@ class MainActivity : Activity() {
         if (page == "events") { refreshEvents(); return }
         if (page == "sensors") { refreshSensors(); return }
         if (page == "strips") { refreshStrips(); return }
-        if (page == "o2hist") { refreshO2Hist(); return }
+        if (page == "hist") { refreshHist(); return }
+        if (page == "main" && autoRotate) rotate()
         if (o2View()) { refreshO2(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
         val msView = src == "ms" && EcgService.msEnabled        // главният екран показва втория сензор
@@ -684,7 +776,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.12.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.13.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -931,6 +1023,7 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     private var pv: IntArray = IntArray(0)
+    var burden = false                                    // горната лента е товар % (0..100, -1 = няма данни) вместо кислород
 
     /** a = най-ниският кислород за всяка стъпка, p = средният пулс за същата стъпка (0 = няма стойност). */
     fun set(a: IntArray, s: Int, p: IntArray = IntArray(0)) { v = a; pv = p; step = if (s > 0) s else 10; invalidate() }
@@ -943,25 +1036,27 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
         val bottom = if (two) top + (axis - top) * 0.58f else axis
         val total = maxOf(v.size, 30)
         val dx = (w - left) / total.toFloat()
-        var lo = 85; val hi = 100
-        for (x in v) if (x in 50..84 && x - 2 < lo) lo = x - 2
+        var lo = 85; var hi = 100; var gs = 5
+        if (burden) { lo = 0; hi = 10; for (x in v) if (x > hi) hi = x; hi = (hi + 9) / 10 * 10; gs = if (hi <= 20) 5 else if (hi <= 50) 10 else 25 }
+        else for (x in v) if (x in 50..84 && x - 2 < lo) lo = x - 2
         val range = (hi - lo).toFloat()
-        var gv = ((lo + 4) / 5) * 5
+        var gv = ((lo + gs - 1) / gs) * gs
         while (gv <= hi) {
             val yy = bottom - (gv - lo) / range * (bottom - top)
-            c.drawLine(left, yy, w, yy, if (gv == 90) low else grid); c.drawText(gv.toString(), 0f, yy + d1 * 5f, txt); gv += 5
+            c.drawLine(left, yy, w, yy, if (gv == 90 && !burden) low else grid); c.drawText(gv.toString(), 0f, yy + d1 * 5f, txt); gv += gs
         }
         path.reset(); var pen = false
         for (i in 0 until v.size) {
             val x0 = v[i]
-            if (x0 <= 0) { pen = false; continue }
+            if (if (burden) x0 < 0 else x0 <= 0) { pen = false; continue }
             val x = left + dx * (i + 0.5f); val yy = bottom - (x0 - lo) / range * (bottom - top)
             if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
-            if (x0 < 90) c.drawCircle(x, yy, d1 * 2f, dot)
+            if (!burden && x0 < 90) c.drawCircle(x, yy, d1 * 2f, dot)
         }
         c.drawPath(path, line)
         if (two) {
-            c.drawText("O2 %", w - txt.measureText("O2 %"), top + d1 * 13f, txt)
+            val tl = if (burden) "ТОВАР %" else "O2 %"
+            c.drawText(tl, w - txt.measureText(tl), top + d1 * 13f, txt)
             val pTop = bottom + d1 * 14f
             var plo = 40; var phi = 100
             for (x in pv) if (x > 0) { if (x - 3 < plo) plo = x - 3; if (x + 3 > phi) phi = x + 3 }
@@ -974,7 +1069,7 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
                 c.drawLine(left, yy, w, yy, grid); c.drawText(g2.toString(), 0f, yy + d1 * 5f, txt); g2 += stepG
             }
             val y48 = axis - (48 - plo) / pr * (axis - pTop)                 // под 48: ориентир за слабите удари
-            if (48 > plo) c.drawLine(left, y48, w, y48, low)
+            if (48 > plo && !burden) c.drawLine(left, y48, w, y48, low)
             path.reset(); pen = false
             for (i in 0 until minOf(pv.size, total)) {
                 val x0 = pv[i]
