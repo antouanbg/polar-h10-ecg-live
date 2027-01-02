@@ -59,7 +59,16 @@ class MainActivity : Activity() {
     private lateinit var font: Typeface
     private val ui = Handler(Looper.getMainLooper())
     private var page = "main"
-    private var src = "h10"                               // кой сензор показва главният екран: h10 или ms (Movesense)
+    private var src = "h10"                               // кой сензор показва главният екран: h10, ms (Movesense) или o2 (пръстен за кислород)
+    private lateinit var vS3: TextView
+    private lateinit var vO2Btn: TextView
+    private lateinit var vO2Conn: TextView
+    private lateinit var vO2Big: TextView
+    private lateinit var vO2Pulse: TextView
+    private lateinit var vO2Info: TextView
+    private lateinit var vO2Stats: TextView
+    private lateinit var vO2Last: TextView
+    private lateinit var o2Graph: O2View
     private lateinit var vS1: TextView
     private lateinit var vS2: TextView
     private lateinit var vSrcBtn: TextView
@@ -210,7 +219,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildUi() {
-        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); "strips" -> buildStrips(); else -> buildMain() }
+        when (page) { "events" -> buildEvents(); "sensors" -> buildSensors(); "strips" -> buildStrips(); else -> if (o2View()) buildO2() else buildMain() }
     }
 
     private fun buildMain() {
@@ -371,25 +380,33 @@ class MainActivity : Activity() {
         val body = LinearLayout(this); body.orientation = if (land) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         vS1 = tv("", 20f, G); vS1.setLineSpacing(dp(3f).toFloat(), 1f)
         vS2 = tv("", 20f, G); vS2.setLineSpacing(dp(3f).toFloat(), 1f)
+        vS3 = tv("", 20f, G); vS3.setLineSpacing(dp(3f).toFloat(), 1f)
         if (land) {
             vS1.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginEnd = dp(18f) }
-            vS2.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
-            body.addView(vS1); body.addView(vS2)
+            vS2.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f).also { it.marginEnd = dp(18f) }
+            vS3.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+            body.addView(vS1); body.addView(vS2); body.addView(vS3)
         } else {
-            body.addView(vS1); body.addView(sep()); body.addView(vS2)
+            body.addView(vS1); body.addView(sep()); body.addView(vS2); body.addView(sep()); body.addView(vS3)
         }
         val sc = ScrollView(this); sc.addView(body)
         sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
         root.addView(sc)
         root.addView(sep())
-        val note = tv("MOVESENSE: ВРЪЗКАТА ОЩЕ НЕ Е ПРОВЕРЕНА НА ИСТИНСКИ СЕНЗОР. ВСЕКИ СЕНЗОР БРОИ ОТДЕЛНО.", 15f, DIM); note.gravity = Gravity.CENTER
+        val note = tv("MOVESENSE И O2RING: ВРЪЗКАТА ОЩЕ НЕ Е ПРОВЕРЕНА НА ИСТИНСКИ УРЕД. ВСЕКИ СЕНЗОР БРОИ ОТДЕЛНО. ПРЕДИ O2RING ЗАТВОРИ VIHEALTH.", 15f, DIM); note.gravity = Gravity.CENTER
         root.addView(note)
         val b1 = LinearLayout(this); b1.orientation = LinearLayout.HORIZONTAL
         vMsBtn = button("") { toggleMs() }
-        vSrcBtn = button("") { src = if (src == "h10") "ms" else "h10"; getSharedPreferences("cfg", 0).edit().putString("src", src).apply(); refresh() }
-        b1.addView(vMsBtn); b1.addView(vSrcBtn)
+        vO2Btn = button("") { toggleO2() }
+        vSrcBtn = button("") {                               // екраните се въртят: Polar H10 -> Movesense -> O2 (само включените)
+            val order = listOf("h10", "ms", "o2"); var i = order.indexOf(src)
+            for (k in 0 until 3) { i = (i + 1) % 3; if (order[i] == "h10" || (order[i] == "ms" && msWanted()) || (order[i] == "o2" && o2Wanted())) break }
+            src = order[i]; getSharedPreferences("cfg", 0).edit().putString("src", src).apply(); refresh()
+        }
+        b1.addView(vMsBtn); b1.addView(vO2Btn)
         root.addView(b1)
         val b2 = LinearLayout(this); b2.orientation = LinearLayout.HORIZONTAL
+        b2.addView(vSrcBtn)
         b2.addView(button("[ НАЗАД ]") { show("main") })
         root.addView(b2)
         setContentView(root)
@@ -421,7 +438,124 @@ class MainActivity : Activity() {
         vS2.text = sensorText("MOVESENSE MD", EcgService.msConn, EcgService.msBattery, EcgService.msBatteryAt, EcgService.msStateJson, EcgService.msEnabled)
         vS2.setTextColor(if (!EcgService.msEnabled) DIM else if (EcgService.msConn.startsWith("свързан")) G else Y)
         vMsBtn.text = if (msWanted()) "[ MOVESENSE: ВКЛ ]" else "[ MOVESENSE: ИЗКЛ ]"
-        vSrcBtn.text = if (src == "ms") "[ ЕКРАН: MOVESENSE ]" else "[ ЕКРАН: POLAR H10 ]"
+        vS3.text = o2Text()
+        vS3.setTextColor(if (!EcgService.o2Enabled) DIM else if (EcgService.o2Conn.startsWith("свързан")) G else Y)
+        vO2Btn.text = if (o2Wanted()) "[ O2RING: ВКЛ ]" else "[ O2RING: ИЗКЛ ]"
+        vSrcBtn.text = if (src == "ms" && msWanted()) "[ ЕКРАН: MOVESENSE ]" else if (src == "o2" && o2Wanted()) "[ ЕКРАН: O2 ]" else "[ ЕКРАН: POLAR H10 ]"
+    }
+
+    private fun o2Wanted(): Boolean = if (EcgService.running) EcgService.o2Enabled else getSharedPreferences("cfg", 0).getBoolean("o2ring", false)
+
+    /** Главният екран показва кислорода, когато е избран "ЕКРАН: O2" и пръстенът е включен. */
+    private fun o2View(): Boolean = src == "o2" && o2Wanted()
+
+    /** Включва или изключва търсенето на пръстена за кислород, без да се пипа записът от ЕКГ сензорите. */
+    private fun toggleO2() {
+        val on = !o2Wanted()
+        getSharedPreferences("cfg", 0).edit().putBoolean("o2ring", on).apply()
+        if (!EcgService.running) { Toast.makeText(this, "Ще се приложи при следващия СТАРТ.", Toast.LENGTH_SHORT).show(); return }
+        try { startService(Intent(this, EcgService::class.java).setAction(if (on) EcgService.ACTION_O2_ON else EcgService.ACTION_O2_OFF)) } catch (_: Throwable) { }
+        if (!on && src == "o2") { src = "h10"; getSharedPreferences("cfg", 0).edit().putString("src", src).apply() }
+    }
+
+    private fun o2Json(): JSONObject = try { JSONObject(EcgService.o2StateJson) } catch (_: Throwable) { JSONObject() }
+    private fun num(o: JSONObject, k: String, unit: String = ""): String = if (o.isNull(k)) "-" else o.optInt(k).toString() + unit
+    private fun dec(o: JSONObject, k: String, unit: String = ""): String = if (o.isNull(k)) "-" else String.format(Locale.US, "%.1f", o.optDouble(k)).replace('.', ',') + unit
+
+    private fun o2Text(): CharSequence {
+        val o = o2Json(); val sb = StringBuilder()
+        sb.append("O2RING (КИСЛОРОД)\n")
+        sb.append("ВРЪЗКА     ").append(EcgService.o2Conn.uppercase()).append("\n")
+        sb.append("БАТЕРИЯ    ").append(if (o.optInt("battery", -1) >= 0) o.optInt("battery").toString() + "%" else "-").append("\n")
+        if (!EcgService.o2Enabled) { sb.append("ИЗКЛЮЧЕН"); return sb }
+        if (!o.optBoolean("ready", false)) { sb.append("ПОДГОТОВКА ..."); return sb }
+        sb.append("КИСЛОРОД   ").append(num(o, "spo2", "%")).append("\n")
+        sb.append("ПУЛС       ").append(num(o, "pulse")).append("\n")
+        sb.append("СРЕДЕН / МИН  ").append(dec(o, "mean", "%")).append(" / ").append(num(o, "min", "%")).append("\n")
+        sb.append("ПОД 90%    ").append(o.optInt("sec_lt90")).append(" СЕК\n")
+        sb.append("СПАДОВЕ 4% НА ЧАС  ").append(dec(o, "odi4")).append("\n")
+        sb.append("ПУЛС ПОД 48 (ОРИЕНТИР)  ").append(dec(o, "half_pulse_pct", "%")).append("\n")
+        return sb
+    }
+
+    /** Трети екран: кислород от пръстена. Не брои удари; "пулс под 48" е само ориентир за бигеминия. */
+    private fun buildO2() {
+        val cfg = resources.configuration
+        val land = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE || cfg.screenWidthDp >= 600
+        val big = cfg.screenWidthDp >= 600 && cfg.screenHeightDp >= 600
+        val root = column(); root.setBackgroundColor(BG); root.setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
+        header(root, "O2RING КИСЛОРОД")
+        vVer = tv("", 17f, DIM); vVer.maxLines = 2; root.addView(vVer)
+        root.addView(sep())
+        val left = column(); val right = column()
+        vO2Conn = row(left, "ВРЪЗКА"); vO2Conn.maxLines = 3
+        left.addView(sep())
+        val br = LinearLayout(this); br.orientation = LinearLayout.HORIZONTAL; br.gravity = Gravity.BOTTOM
+        val bl = tv("КИСЛОРОД", 20f, DIM); bl.layoutParams = LinearLayout.LayoutParams(0, WRAP, 1f)
+        vO2Big = tv("- %", 66f, G); vO2Big.gravity = Gravity.END
+        br.addView(bl); br.addView(vO2Big); left.addView(br)
+        vO2Pulse = row(left, "ПУЛС", 40f)
+        vO2Info = tv("", 18f, G); vO2Info.maxLines = 1; left.addView(vO2Info)
+        left.addView(sep())
+        vO2Stats = tv("", 18f, G); vO2Stats.setLineSpacing(dp(2f).toFloat(), 1f); left.addView(vO2Stats)
+        if (!land) right.addView(sep())
+        right.addView(tv("КИСЛОРОД ВЪВ ВРЕМЕТО (%) · ЧЕРТАТА Е 90%", 17f, DIM))
+        o2Graph = O2View(this, G, DIM, Y, font, dp(1f).toFloat())
+        o2Graph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 260f else 150f), 1f)
+        right.addView(o2Graph)
+        right.addView(sep())
+        vO2Last = tv("", 18f, G); vO2Last.maxLines = 1; vO2Last.ellipsize = TextUtils.TruncateAt.END
+        right.addView(vO2Last)
+        val btns = LinearLayout(this); btns.orientation = LinearLayout.HORIZONTAL
+        vStop = button("[ СТОП ]") { toggle() }
+        btns.addView(vStop)
+        btns.addView(button("[ СЪБИТИЯ ]") { show("events") })
+        btns.addView(button("[ ЗАПИСИ ]") { share() })
+        btns.addView(button("[ СЕНЗОРИ ]") { show("sensors") })
+        right.addView(btns)
+        if (land) {
+            val cols = LinearLayout(this); cols.orientation = LinearLayout.HORIZONTAL
+            left.layoutParams = LinearLayout.LayoutParams(0, MATCH, 1f).also { it.marginEnd = dp(18f) }
+            right.layoutParams = LinearLayout.LayoutParams(0, MATCH, 1f)
+            cols.addView(left); cols.addView(right)
+            cols.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+            root.addView(cols)
+        } else {
+            val sc = ScrollView(this); val body = column(); body.addView(left); body.addView(right); sc.addView(body)
+            sc.layoutParams = LinearLayout.LayoutParams(MATCH, 0, 1f)
+            root.addView(sc)
+        }
+        setContentView(root)
+    }
+
+    private fun refreshO2() {
+        vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
+        val o = o2Json(); val c = EcgService.o2Conn
+        val bat = if (o.optInt("battery", -1) >= 0) " · БАТ. " + o.optInt("battery") + "%" else ""
+        val warn = o.optString("streams_warn")
+        if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
+        else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.10.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        val el = o.optInt("elapsed")
+        vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
+        val worn = o.optBoolean("worn", true)
+        if (!worn) { vO2Big.text = "НЕ Е НА ПРЪСТА"; vO2Big.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 24f); vO2Big.setTextColor(Y) }
+        else if (o.optBoolean("calibrating")) { vO2Big.text = "МЕРИ ..."; vO2Big.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 30f); vO2Big.setTextColor(Y) }
+        else {
+            vO2Big.text = num(o, "spo2", " %"); vO2Big.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 66f)
+            val v = o.optInt("spo2", 0); vO2Big.setTextColor(if (o.isNull("spo2")) Y else if (v < 90) RED else if (v < 94) Y else G)
+        }
+        vO2Pulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
+        val p = o.optInt("pulse", 60); vO2Pulse.setTextColor(if (o.isNull("pulse")) Y else if (p < 48) Y else G)
+        vO2Info.text = "ПЕРФУЗИЯ " + dec(o, "pi", "%") + "   ДВИЖЕНИЕ " + num(o, "motion") + (if (!o.isNull("pulse") && p < 48) "   ПУЛС ПОД 48: БИГЕМИНИЯ?" else "")
+        vO2Stats.text = "СРЕДЕН " + dec(o, "mean", "%") + "   НАЙ-НИСЪК " + num(o, "min", "%") + "\n" +
+            "ПОД 90%: " + o.optInt("sec_lt90") + " СЕК   НОСЕН " + o.optInt("worn_min") + " МИН\n" +
+            "СПАДОВЕ НА ЧАС: 4% " + dec(o, "odi4") + " · 3% " + dec(o, "odi3") + "\n" +
+            "ПУЛС ПОД 48 (ОРИЕНТИР ЗА БИГЕМИНИЯ) " + dec(o, "half_pulse_pct", "%")
+        val ev = o.optJSONArray("events"); val e0 = if (ev != null && ev.length() > 0) ev.optJSONArray(0) else null
+        if (e0 != null) { vO2Last.text = ("ПОСЛЕДНО: " + e0.optString(0) + " " + e0.optString(1)).uppercase(); vO2Last.setTextColor(if (e0.optString(1) == "нисък кислород") RED else G) } else vO2Last.text = ""
+        val sr = o.optJSONArray("series")
+        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); o2Graph.set(a, o.optInt("step", 10)) }
     }
 
     private fun msWanted(): Boolean = if (EcgService.running) EcgService.msEnabled else getSharedPreferences("cfg", 0).getBoolean("movesense", false)
@@ -449,6 +583,7 @@ class MainActivity : Activity() {
         if (page == "events") { refreshEvents(); return }
         if (page == "sensors") { refreshSensors(); return }
         if (page == "strips") { refreshStrips(); return }
+        if (o2View()) { refreshO2(); return }
         vStop.text = if (EcgService.running) "[ СТОП ]" else "[ СТАРТ ]"
         val msView = src == "ms" && EcgService.msEnabled        // главният екран показва втория сензор
         val o = try { JSONObject(if (msView) EcgService.msStateJson else EcgService.stateJson) } catch (_: Throwable) { JSONObject() }
@@ -459,7 +594,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.9.3 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.10.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -472,7 +607,8 @@ class MainActivity : Activity() {
         // Липсващ поток от който и да е включен сензор се пише на реда "ВРЪЗКА", в червено, независимо кой сензор се гледа.
         val w1 = try { JSONObject(EcgService.stateJson).optString("streams_warn") } catch (_: Throwable) { "" }
         val w2 = if (EcgService.msEnabled) (try { JSONObject(EcgService.msStateJson).optString("streams_warn") } catch (_: Throwable) { "" }) else ""
-        val warn = listOf(if (w1.isNotEmpty()) "POLAR H10: $w1" else "", if (w2.isNotEmpty()) "MOVESENSE: $w2" else "").filter { it.isNotEmpty() }.joinToString("\n")
+        val w3 = if (EcgService.o2Enabled) (try { JSONObject(EcgService.o2StateJson).optString("streams_warn") } catch (_: Throwable) { "" }) else ""
+        val warn = listOf(if (w1.isNotEmpty()) "POLAR H10: $w1" else "", if (w2.isNotEmpty()) "MOVESENSE: $w2" else "", if (w3.isNotEmpty()) "O2RING: $w3" else "").filter { it.isNotEmpty() }.joinToString("\n")
         if (warn.isNotEmpty()) { vConn.text = "● $warn"; vConn.setTextColor(RED) }
         val bad = o.optBoolean("bad_signal")
         if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f); vPulse.setTextColor(Y) }
@@ -521,7 +657,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshEvents() {
-        val raw = if (src == "ms" && EcgService.msEnabled) EcgService.msEventsJson else EcgService.eventsJson
+        val raw = if (src == "o2" && EcgService.o2Enabled) EcgService.o2EventsJson else if (src == "ms" && EcgService.msEnabled) EcgService.msEventsJson else EcgService.eventsJson
         if (raw == shownEvents) return                      // без промяна: не пипаме текста, за да не скача при плъзгане
         shownEvents = raw
         val ev = try { JSONArray(raw) } catch (_: Throwable) { JSONArray() }
@@ -548,6 +684,7 @@ class MainActivity : Activity() {
     private fun share() {
         val list = try { JSONArray(EcgService.filesJson) } catch (_: Throwable) { JSONArray() }
         try { val more = JSONArray(EcgService.msFilesJson); for (i in 0 until more.length()) list.put(more.optString(i)) } catch (_: Throwable) { }
+        try { val more = JSONArray(EcgService.o2FilesJson); for (i in 0 until more.length()) list.put(more.optString(i)) } catch (_: Throwable) { }
         if (list.length() == 0) { Toast.makeText(this, "Още няма запис.", Toast.LENGTH_SHORT).show(); return }
         Toast.makeText(this, "Подготвям файла ... (при дълъг запис отнема до минута)", Toast.LENGTH_LONG).show()
         val dir = getExternalFilesDir(null) ?: filesDir
@@ -677,6 +814,51 @@ class PulseView(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, pr
             val x = left + dx * (i + 0.5f); val yy = bottom - (v - lo) / range * (bottom - top)
             if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
             if (i < hw.size && hw[i] > 0) c.drawLine(x, bottom + d1 * 2f, x, bottom + d1 * 7f, mark)
+        }
+        c.drawPath(path, line)
+        val sec = total * step
+        val label = if (sec >= 3600) String.format(Locale.US, "%d:%02d Ч", sec / 3600, sec % 3600 / 60) else String.format(Locale.US, "%d МИН", sec / 60)
+        c.drawText("0", left, h - d1 * 2f, txt)
+        c.drawText(label, w - txt.measureText(label), h - d1 * 2f, txt)
+    }
+}
+
+/** Кислородът във времето: ос 80-100%, прекъсната черта на 90%; под 90% точките са жълти. */
+class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, private val d1: Float) : View(context) {
+    private var v: IntArray = IntArray(0)
+    private var step = 10
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = g; style = Paint.Style.STROKE; strokeWidth = d1 * 1.5f }
+    private val grid = Paint().apply { color = dim; style = Paint.Style.STROKE; strokeWidth = d1; pathEffect = DashPathEffect(floatArrayOf(d1 * 3, d1 * 4), 0f) }
+    private val low = Paint().apply { color = yel; style = Paint.Style.STROKE; strokeWidth = d1 * 1.5f; pathEffect = DashPathEffect(floatArrayOf(d1 * 6, d1 * 4), 0f) }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = yel; style = Paint.Style.FILL }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dim; typeface = font; textSize = d1 * 15f }
+    private val path = Path()
+
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    fun set(a: IntArray, s: Int) { v = a; step = if (s > 0) s else 10; invalidate() }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val left = d1 * 30f; val bottom = h - d1 * 18f; val top = d1 * 4f
+        var lo = 85; val hi = 100
+        for (x in v) if (x in 50..84 && x - 2 < lo) lo = x - 2
+        val range = (hi - lo).toFloat()
+        var gv = ((lo + 4) / 5) * 5
+        while (gv <= hi) {
+            val yy = bottom - (gv - lo) / range * (bottom - top)
+            c.drawLine(left, yy, w, yy, if (gv == 90) low else grid); c.drawText(gv.toString(), 0f, yy + d1 * 5f, txt); gv += 5
+        }
+        val n = v.size
+        val total = maxOf(n, 30)
+        val dx = (w - left) / total.toFloat()
+        path.reset(); var pen = false
+        for (i in 0 until n) {
+            val x0 = v[i]
+            if (x0 <= 0) { pen = false; continue }
+            val x = left + dx * (i + 0.5f); val yy = bottom - (x0 - lo) / range * (bottom - top)
+            if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
+            if (x0 < 90) c.drawCircle(x, yy, d1 * 2f, dot)
         }
         c.drawPath(path, line)
         val sec = total * step

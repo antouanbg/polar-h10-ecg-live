@@ -1,0 +1,165 @@
+# Трети източник: пръстен за кислород Wellue/Viatom O2Ring по Bluetooth LE. Отделен от ЕКГ сензорите:
+# собствени файлове O2Ring_*.csv и собствени сметки (кислород, пулс, спадове). НЕ брои удари и НЕ е мерило
+# за бигеминия - "преполовеният" пулс е само ориентир.
+#
+# Протокол (прочетен от проекта viatom-ble, лиценз MIT, github.com/ecostech/viatom-ble): на услугата
+# 14839ac4-7d7e-415c-9a42-167340cf2339 се пише заявката aa 17 e8 00 00 00 00 1b; отговорът идва като известие:
+# байт 7 кислород %, 8 пулс, 14 батерия %, 16 движение, 17 перфузия (x0,1 %), 18 дали е на пръста.
+# НЕ Е ПРОБВАНО НА ИСТИНСКИ ПРЪСТЕН.
+import csv, datetime as dt, json, os, time
+
+VERSION = '0.10.0'
+REQUEST_HEX = 'aa17e8000000001b'
+PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
+SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"
+LOW = 90                   # под това е "нисък кислород"
+LOW_SEC = 10.0             # ... поне толкова секунди, за да се запише събитие
+DROP_WIN = 120.0           # спад: спрямо най-високата стойност в предходните 2 мин
+DROP_MIN = 12.0            # ... с продължителност поне 12 сек (същият метод като в докладите от файловете на пръстена)
+HALF_PULSE = 48            # пулс под това: ориентир за бигеминия (правило на пациента от 28.12.2026)
+STEP = 10.0                # стъпка на графиката, сек
+S = {}
+
+
+def _ts(epoch):
+    return dt.datetime.fromtimestamp(epoch).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def start(out_dir, record):
+    stop(); S.clear(); now = time.time()
+    S.update(t0=now, events=[], files=[], record=bool(record), last=None, cur=None, n=0, sum=0, min=None, lt90=0.0, lt48=0, pulse_sum=0,
+             win=[], drop={3: None, 4: None}, drops={3: 0, 4: 0}, low_t=None, low_on=False, off=False, gone=False, worn_sec=0.0,
+             series=[], sb=None, battery=-1, err='')
+    if record:
+        stamp = dt.datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M%S')
+        day = os.path.join(out_dir, dt.datetime.fromtimestamp(now).strftime('%Y-%m-%d')); os.makedirs(day, exist_ok=True)
+        for key, name, header in (('f', 'o2', ['time', 'spo2_pct', 'pulse_bpm', 'motion', 'pi_pct', 'battery_pct', 'worn']), ('f_ev', 'events', ['time', 'event', 'detail'])):
+            p = os.path.join(day, 'O2Ring_%s_%s.csv' % (name, stamp)); f = open(p, 'w', newline='', encoding='utf-8'); w = csv.writer(f); w.writerow(header)
+            S[key] = (f, w); S['files'].append(p)
+    _event(now, 'начало на записа', '')
+    return json.dumps(S['files'])
+
+
+def stop():
+    for key in ('f', 'f_ev'):
+        if key in S:
+            try: S[key][0].close()
+            except Exception: pass
+            S.pop(key, None)
+
+
+def files():
+    for key in ('f', 'f_ev'):
+        if key in S:
+            try: S[key][0].flush()
+            except Exception: pass
+    return json.dumps(S.get('files', []))
+
+
+def _event(t, kind, detail=''):
+    S['events'].append((t, kind, detail)); del S['events'][:-400]
+    if 'f_ev' in S:
+        S['f_ev'][1].writerow([_ts(t), kind, detail]); S['f_ev'][0].flush()
+
+
+def note(kind, detail=''):
+    if 't0' in S: _event(time.time(), kind, detail)
+
+
+def reconnect():
+    """Нова връзка с пръстена: прозорецът за спадове започва наново, сборовете остават."""
+    if 't0' in S: S['win'] = []; S['drop'] = {3: None, 4: None}; S['low_t'] = None
+
+
+def request():
+    return REQUEST_HEX
+
+
+def events_all():
+    return json.dumps([[dt.datetime.fromtimestamp(t).strftime('%H:%M:%S'), k, d] for t, k, d in S.get('events', [])][::-1], ensure_ascii=False)
+
+
+def parse(data):
+    """Едно известие -> (кислород, пулс, батерия, движение, перфузия %, на пръста) или None, ако пакетът е къс."""
+    if data is None or len(data) < 19: return None
+    return data[7], data[8], data[14], data[16], data[17] / 10.0, data[18] != 0
+
+
+def feed_packet(hexdata, t):
+    if 't0' not in S: return ''
+    try: r = parse(bytes.fromhex(hexdata))
+    except Exception: r = None
+    if r is None: return ''                                 # продължение на пакет или друг отговор
+    spo2, pulse, bat, motion, pi, worn = r
+    prev = S['last']; S['last'] = t
+    if S['gone']: S['gone'] = False; _event(t, 'данните от пръстена се върнаха', '')
+    if 0 <= bat <= 100: S['battery'] = bat
+    valid = worn and 50 <= spo2 <= 100 and 20 <= pulse <= 250
+    if 'f' in S: S['f'][1].writerow([_ts(t), spo2 if valid else '', pulse if valid else '', motion, ('%.1f' % pi) if valid else '', bat, 1 if worn else 0])
+    if not worn:
+        if not S['off']: S['off'] = True; _event(t, 'пръстенът не е на пръста', '')
+        S['cur'] = None; S['win'] = []; S['drop'] = {3: None, 4: None}; S['low_t'] = None; _graph(t, 0); return ''
+    if S['off']: S['off'] = False; _event(t, 'пръстенът е на пръста', '')
+    if not valid:
+        S['cur'] = dict(spo2=None, pulse=None, motion=motion, pi=pi, calib=True); _graph(t, 0); return ''   # още мери (нули)
+    dtm = min(t - prev, 2 * PERIOD + 1) if prev is not None else PERIOD
+    S['cur'] = dict(spo2=spo2, pulse=pulse, motion=motion, pi=pi, calib=False)
+    S['n'] += 1; S['sum'] += spo2; S['pulse_sum'] += pulse; S['worn_sec'] += dtm
+    if S['min'] is None or spo2 < S['min']: S['min'] = spo2
+    if spo2 < LOW: S['lt90'] += dtm
+    if pulse < HALF_PULSE: S['lt48'] += 1
+    # нисък кислород: събитие след LOW_SEC поред
+    if spo2 < LOW:
+        if S['low_t'] is None: S['low_t'] = t; S['low_min'] = spo2
+        S['low_min'] = min(S['low_min'], spo2)
+        if not S['low_on'] and t - S['low_t'] >= LOW_SEC:
+            S['low_on'] = True; _event(t, 'нисък кислород', 'под %d%% от %d сек (сега %d%%, пулс %d, движение %d)' % (LOW, t - S['low_t'], spo2, pulse, motion))
+    else:
+        if S['low_on']: _event(t, 'кислородът се върна', 'над %d%%; най-ниско %d%%, общо %d сек' % (LOW, S['low_min'], t - S['low_t']))
+        S['low_t'] = None; S['low_on'] = False
+    # спадове с 3% и 4%
+    w = S['win']; w.append((t, spo2))
+    while w and t - w[0][0] > DROP_WIN: w.pop(0)
+    base = max(v for _, v in w)
+    for th in (3, 4):
+        if base - spo2 >= th:
+            if S['drop'][th] is None: S['drop'][th] = [t, False]
+            d = S['drop'][th]
+            if not d[1] and t - d[0] >= DROP_MIN: d[1] = True; S['drops'][th] += 1
+        else: S['drop'][th] = None
+    _graph(t, spo2)
+    return ''
+
+
+def _graph(t, spo2):
+    """Най-ниската стойност за всеки STEP секунди (0 = няма стойност)."""
+    b = S['sb']
+    if b is None: S['sb'] = b = [t, 0]
+    while t - b[0] >= STEP:
+        S['series'].append(b[1]); S['sb'] = b = [b[0] + STEP, 0]
+        if len(S['series']) > 6000: del S['series'][:1000]
+    if spo2 and (b[1] == 0 or spo2 < b[1]): b[1] = spo2
+
+
+def state():
+    if 't0' not in S: return json.dumps({'ready': False})
+    now = time.time(); last = S['last']
+    age = now - (last if last is not None else S['t0']); missing = age > (SILENT if last is not None else 30.0)
+    if missing and not S['gone']:
+        S['gone'] = True; _event(now, 'няма данни от пръстена', 'от %d сек%s' % (age, '' if last is not None else ' (от началото)'))
+    warn = ''
+    if S['gone']:
+        a = int(age); warn = 'НЯМА ДАННИ ОТ ' + ('%d СЕК' % a if a < 120 else '%d МИН' % (a // 60) if a < 7200 else '%d Ч %02d МИН' % (a // 3600, a % 3600 // 60))
+    c = None if S['gone'] else S['cur']; n = S['n']; hours = S['worn_sec'] / 3600.0
+    try: size = os.path.getsize(S['files'][0]) if S.get('files') else 0
+    except Exception: size = 0
+    ev = [[dt.datetime.fromtimestamp(t).strftime('%H:%M'), k, d] for t, k, d in S['events'][-6:]][::-1]
+    out = dict(ready=True, source='o2', version=VERSION, record=S['record'], bytes=size, elapsed=int(now - S['t0']),
+               spo2=(c or {}).get('spo2'), pulse=(c or {}).get('pulse'), motion=(c or {}).get('motion'), pi=(c or {}).get('pi'),
+               calibrating=bool(c and c.get('calib')), worn=not S['off'], battery=S['battery'],
+               mean=(round(S['sum'] / n, 1) if n else None), min=S['min'], sec_lt90=int(S['lt90']), worn_min=int(S['worn_sec'] / 60),
+               odi4=(round(S['drops'][4] / hours, 1) if hours >= 0.25 else None), odi3=(round(S['drops'][3] / hours, 1) if hours >= 0.25 else None),
+               drops4=S['drops'][4], drops3=S['drops'][3], pulse_mean=(int(round(S['pulse_sum'] / n)) if n else None),
+               half_pulse_pct=(round(100.0 * S['lt48'] / n, 1) if n else None), low_now=bool(S['low_on']),
+               series=S['series'], step=int(STEP), events=ev, streams_warn=warn, err=S['err'])
+    return json.dumps(out, ensure_ascii=False)

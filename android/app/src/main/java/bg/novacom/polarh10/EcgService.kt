@@ -56,6 +56,14 @@ class EcgService : Service() {
         @Volatile var msBatteryAt: String = ""
         @Volatile var msFilesJson: String = "[]"
         @Volatile var msEventsJson: String = "[]"
+        // трети сензор (пръстен за кислород O2Ring) - включва се от страницата "Сензори"; изключен по подразбиране
+        @Volatile var o2Enabled: Boolean = false
+        @Volatile var o2StateJson: String = "{\"ready\":false}"
+        @Volatile var o2Conn: String = "изключен"
+        @Volatile var o2FilesJson: String = "[]"
+        @Volatile var o2EventsJson: String = "[]"
+        const val ACTION_O2_ON = "bg.novacom.polarh10.O2_ON"
+        const val ACTION_O2_OFF = "bg.novacom.polarh10.O2_OFF"
         const val ACTION_MS_ON = "bg.novacom.polarh10.MS_ON"
         const val ACTION_MS_OFF = "bg.novacom.polarh10.MS_OFF"
         private const val CHANNEL = "ecg"
@@ -82,6 +90,8 @@ class EcgService : Service() {
     private var batGatt: BluetoothGatt? = null
     private var bridgeMs: PyObject? = null
     private var ms: MovesenseClient? = null
+    private var bridgeO2: PyObject? = null
+    private var o2: O2RingClient? = null
     private var outDir: String = ""
     private val BAS = java.util.UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb")
     private val LVL = java.util.UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
@@ -125,6 +135,7 @@ class EcgService : Service() {
         setupPolar()
         main.postDelayed({ readBattery() }, 2 * 60 * 1000L)
         if (getSharedPreferences("cfg", 0).getBoolean("movesense", false)) startMs()
+        if (getSharedPreferences("cfg", 0).getBoolean("o2ring", false)) startO2()
     }
 
     /** Вторият сензор: собствено копие на сметките и собствени файлове; Polar H10 не се пипа. */
@@ -154,6 +165,33 @@ class EcgService : Service() {
         }
     }
 
+    /** Третият сензор: пръстен за кислород. Собствени сметки и файлове; ЕКГ сензорите не се пипат. */
+    private fun startO2() {
+        if (o2 != null || stopped) return
+        o2Enabled = true; o2Conn = "търся пръстена ..."
+        h.post {
+            try {
+                val b = Python.getInstance().getModule("bridge_o2")
+                o2FilesJson = b.callAttr("start", outDir, true).toString()
+                bridgeO2 = b
+            } catch (e: Throwable) {
+                o2Conn = "грешка в сметките: " + (e.message ?: e.toString())
+            }
+        }
+        o2 = O2RingClient(applicationContext, h) { bridgeO2 }.also { it.start() }
+    }
+
+    private fun stopO2() {
+        o2Enabled = false
+        try { o2?.stop() } catch (_: Throwable) { }
+        o2 = null
+        h.post {
+            try { bridgeO2?.callAttr("stop") } catch (_: Throwable) { }
+            bridgeO2 = null
+            o2StateJson = "{\"ready\":false}"; o2Conn = "изключен"
+        }
+    }
+
     private var stripsSeen = -1
 
     private fun tick() {
@@ -174,6 +212,13 @@ class EcgService : Service() {
                 msEventsJson = m.callAttr("events_all").toString()
             }
             if (c != null) { if (m != null || !msConn.startsWith("грешка")) msConn = c.conn; msBattery = c.battery; msBatteryAt = c.batteryAt }
+            val q = bridgeO2; val qc = o2
+            if (q != null) {
+                o2StateJson = q.callAttr("state").toString()
+                o2FilesJson = q.callAttr("files").toString()
+                o2EventsJson = q.callAttr("events_all").toString()
+            }
+            if (qc != null && (q != null || !o2Conn.startsWith("грешка"))) o2Conn = qc.conn
         } catch (e: Throwable) {
             conn = "грешка: " + (e.message ?: e.toString())
         }
@@ -378,6 +423,8 @@ class EcgService : Service() {
         when (intent?.action) {
             ACTION_MS_ON -> startMs()
             ACTION_MS_OFF -> stopMs()
+            ACTION_O2_ON -> startO2()
+            ACTION_O2_OFF -> stopO2()
         }
         return START_STICKY
     }
@@ -390,11 +437,14 @@ class EcgService : Service() {
         try { batGatt?.close() } catch (_: Throwable) { }
         try { ms?.stop() } catch (_: Throwable) { }
         msEnabled = false; msConn = "спрян"
+        try { o2?.stop() } catch (_: Throwable) { }
+        o2Enabled = false; o2Conn = "спрян"
         try { api?.shutDown() } catch (_: Throwable) { }
         try {
             h.post {
                 try { bridge?.callAttr("stop") } catch (_: Throwable) { }
                 try { bridgeMs?.callAttr("stop") } catch (_: Throwable) { }
+                try { bridgeO2?.callAttr("stop") } catch (_: Throwable) { }
                 thread.quitSafely()
             }
         } catch (_: Throwable) { }
