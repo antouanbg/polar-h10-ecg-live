@@ -64,6 +64,9 @@ class EcgService : Service() {
     private var api: PolarBleApi? = null
     private var ecgD: Disposable? = null
     private var accD: Disposable? = null
+    private var accAt = 0L            // кога за последно дойдоха данни от акселерометъра (ms)
+    private var accWarned = false     // вече е записано събитие, че акселерометърът липсва
+    private var accWatching = false
     private var autoD: Disposable? = null
     private lateinit var thread: HandlerThread
     private lateinit var h: Handler
@@ -220,7 +223,10 @@ class EcgService : Service() {
             }
 
             override fun bleSdkFeatureReady(identifier: String, feature: PolarBleApi.PolarBleSdkFeature) {
-                if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) { liveId = identifier; startStreams(identifier) }
+                if (feature == PolarBleApi.PolarBleSdkFeature.FEATURE_POLAR_ONLINE_STREAMING) {
+                    liveId = identifier; accAt = 0L; startStreams(identifier)
+                    if (!accWatching) { accWatching = true; main.postDelayed({ accWatch() }, 30000) }
+                }
             }
 
             override fun batteryLevelReceived(identifier: String, level: Int) {
@@ -261,16 +267,37 @@ class EcgService : Service() {
                 .flatMap { s: PolarSensorSetting -> a.startAccStreaming(id, s.maxSettings()) }
                 .subscribe(
                     { d: PolarAccelerometerData ->
+                        accAt = System.currentTimeMillis()
+                        if (accWarned) { accWarned = false; py("note", "акселерометърът се върна", "позата и движението се записват отново") }
                         val n = d.samples.size
                         val xs = IntArray(n); val ys = IntArray(n); val zs = IntArray(n)
                         for (i in 0 until n) { xs[i] = d.samples[i].x; ys[i] = d.samples[i].y; zs[i] = d.samples[i].z }
                         val t = System.currentTimeMillis() / 1000.0
                         py("feed_acc", xs, ys, zs, t)
                     },
-                    { _: Throwable -> accD = null },
+                    { e: Throwable ->
+                        // Преди: грешката се гълташе и акселерометърът оставаше спрян до края на записа (нощта 01/02.01.2027).
+                        accD = null
+                        if (!accWarned) { accWarned = true; py("note", "няма акселерометър", "потокът от акселерометъра на колана не тръгна (" + (e.message ?: "без описание") + ") - опитвам пак на 30 сек; дотогава няма поза и движение") }
+                        main.postDelayed({ val i = liveId; if (!stopped && i != null) startStreams(i) }, 30000)
+                    },
                     { }
                 )
         }
+    }
+
+    /** Пазач: ЕКГ върви, а от акселерометъра няма нищо над 60 сек -> събитие (веднъж) и нов опит за пускане на потока. */
+    private fun accWatch() {
+        if (stopped) { accWatching = false; return }
+        main.postDelayed({ accWatch() }, 30000)
+        val id = liveId ?: return
+        if (!gotEcg) return
+        val now = System.currentTimeMillis()
+        if (accAt == 0L) { accAt = now; return }          // давам една минута от първата ЕКГ
+        if (now - accAt < 60000) return
+        if (!accWarned) { accWarned = true; py("note", "няма акселерометър", "ЕКГ идва, но от акселерометъра на колана няма данни над 1 мин - пускам го наново; дотогава няма поза и движение") }
+        try { accD?.dispose() } catch (_: Throwable) { }
+        accD = null; startStreams(id)
     }
 
     private fun setBattery(level: Int) {
