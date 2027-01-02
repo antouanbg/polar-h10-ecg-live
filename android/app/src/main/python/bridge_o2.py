@@ -8,7 +8,7 @@
 # НЕ Е ПРОБВАНО НА ИСТИНСКИ ПРЪСТЕН.
 import csv, datetime as dt, json, os, time
 
-VERSION = '0.10.0'
+VERSION = '0.10.1'
 REQUEST_HEX = 'aa17e8000000001b'
 PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
 SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"
@@ -125,7 +125,7 @@ def feed_packet(hexdata, t):
         if base - spo2 >= th:
             if S['drop'][th] is None: S['drop'][th] = [t, False]
             d = S['drop'][th]
-            if not d[1] and t - d[0] >= DROP_MIN: d[1] = True; S['drops'][th] += 1
+            if not d[1] and t - d[0] + dtm >= DROP_MIN: d[1] = True; S['drops'][th] += 1     # + една стъпка: 3 поредни отчета през 4 сек са 12 сек, както във файловете
         else: S['drop'][th] = None
     _graph(t, spo2)
     return ''
