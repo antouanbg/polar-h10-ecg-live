@@ -25,6 +25,7 @@ import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -653,7 +654,8 @@ class MainActivity : Activity() {
         if (sr != null) {
             val a = IntArray(sr.length()); for (i in a.indices) a[i] = sr.optInt(i)
             val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i)
-            histGraph.set(a, o.optInt("step", 10), pa)
+            val t0 = try { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).parse(o.optString("start"))?.time ?: 0L } catch (_: Throwable) { 0L }
+            histGraph.set(a, o.optInt("step", 10), pa, t0)
         }
     }
 
@@ -715,7 +717,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.13.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.14.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -776,7 +778,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.13.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.14.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -965,6 +967,44 @@ class EcgView(context: Context, color: Int) : View(context) {
  * Пулсът (удара в минута) от началото на записа, по една точка на всеки няколко секунди; натрупва се.
  * Жълтите чертички долу показват интервалите, в които е имало слаби удари.
  */
+/** Избрана точка на графика (пръст или мишка отгоре): помни номера на стъпката и рисува черта с надпис. */
+class Probe(private val view: View, g: Int, yel: Int, font: Typeface, private val d1: Float) {
+    var idx = -1
+    var t0 = 0L                                            // час на първата стъпка (мсек от 1970); 0 = кривата свършва "сега"
+    private val rule = Paint().apply { color = yel; style = Paint.Style.STROKE; strokeWidth = d1 }
+    private val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = yel; style = Paint.Style.FILL }
+    private val tip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = g; typeface = font; textSize = d1 * 16f }
+    private val back = Paint().apply { color = 0xFF000000.toInt(); style = Paint.Style.FILL }
+    private val frame = Paint().apply { color = g; style = Paint.Style.STROKE; strokeWidth = d1 }
+
+    /** Връща true, ако събитието е поето. left/dx са същите като при рисуването. */
+    fun touch(e: MotionEvent, left: Float, dx: Float, n: Int): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE, MotionEvent.ACTION_HOVER_ENTER -> {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) view.parent?.requestDisallowInterceptTouchEvent(true)
+                val i = if (dx > 0f) ((e.x - left) / dx).toInt() else -1
+                idx = if (n > 0) i.coerceIn(0, n - 1) else -1; view.invalidate(); return true
+            }
+            MotionEvent.ACTION_HOVER_EXIT -> { idx = -1; view.invalidate(); return true }   // мишката излезе; при пръст точката остава, за да се прочете
+        }
+        return true
+    }
+
+    fun time(n: Int, step: Int): String {
+        val start = if (t0 > 0L) t0 else System.currentTimeMillis() - n.toLong() * step * 1000L
+        return SimpleDateFormat("HH:mm", Locale.US).format(Date(start + idx.toLong() * step * 1000L))
+    }
+
+    fun draw(c: Canvas, x: Float, top: Float, bottom: Float, w: Float, ys: FloatArray, label: String) {
+        c.drawLine(x, top, x, bottom, rule)
+        for (y in ys) if (!y.isNaN()) c.drawCircle(x, y, d1 * 4f, dotP)
+        val tw = tip.measureText(label); val pad = d1 * 5f
+        var lx = x + d1 * 8f; if (lx + tw + pad * 2 > w) lx = x - d1 * 8f - tw - pad * 2; if (lx < 0f) lx = 0f
+        c.drawRect(lx, top, lx + tw + pad * 2, top + d1 * 24f, back); c.drawRect(lx, top, lx + tw + pad * 2, top + d1 * 24f, frame)
+        c.drawText(label, lx + pad, top + d1 * 18f, tip)
+    }
+}
+
 class PulseView(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, private val d1: Float) : View(context) {
     private var hr: IntArray = IntArray(0)
     private var hw: IntArray = IntArray(0)
@@ -978,6 +1018,11 @@ class PulseView(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, pr
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
     fun set(a: IntArray, b: IntArray, s: Int) { hr = a; hw = b; step = if (s > 0) s else 10; invalidate() }
+
+    private val probe = Probe(this, g, yel, font, d1)
+    private var gLeft = 0f; private var gDx = 0f
+    override fun onTouchEvent(e: MotionEvent): Boolean = probe.touch(e, gLeft, gDx, hr.size)
+    override fun onHoverEvent(e: MotionEvent): Boolean = probe.touch(e, gLeft, gDx, hr.size)
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -1002,6 +1047,13 @@ class PulseView(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, pr
             if (i < hw.size && hw[i] > 0) c.drawLine(x, bottom + d1 * 2f, x, bottom + d1 * 7f, mark)
         }
         c.drawPath(path, line)
+        gLeft = left; gDx = dx
+        val k = probe.idx
+        if (k in 0 until n) {
+            val pv0 = hr[k]
+            val lab = probe.time(n, step) + " · ПУЛС " + (if (pv0 > 0) pv0.toString() else "-") + (if (k < hw.size && hw[k] > 0) " · СЛАБИ " + hw[k] else "")
+            probe.draw(c, left + dx * (k + 0.5f), top, bottom, w, floatArrayOf(if (pv0 > 0) bottom - (pv0 - lo) / range * (bottom - top) else Float.NaN), lab)
+        }
         val sec = total * step
         val label = if (sec >= 3600) String.format(Locale.US, "%d:%02d Ч", sec / 3600, sec % 3600 / 60) else String.format(Locale.US, "%d МИН", sec / 60)
         c.drawText("0", left, h - d1 * 2f, txt)
@@ -1026,7 +1078,13 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
     var burden = false                                    // горната лента е товар % (0..100, -1 = няма данни) вместо кислород
 
     /** a = най-ниският кислород за всяка стъпка, p = средният пулс за същата стъпка (0 = няма стойност). */
-    fun set(a: IntArray, s: Int, p: IntArray = IntArray(0)) { v = a; pv = p; step = if (s > 0) s else 10; invalidate() }
+    fun set(a: IntArray, s: Int, p: IntArray = IntArray(0), t0: Long = 0L) { v = a; pv = p; step = if (s > 0) s else 10; probe.t0 = t0; invalidate() }
+
+    private val probe = Probe(this, g, yel, font, d1)
+    private var gLeft = 0f; private var gDx = 0f
+    private var pY = Float.NaN
+    override fun onTouchEvent(e: MotionEvent): Boolean = probe.touch(e, gLeft, gDx, v.size)
+    override fun onHoverEvent(e: MotionEvent): Boolean = probe.touch(e, gLeft, gDx, v.size)
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -1034,6 +1092,7 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
         val two = pv.isNotEmpty()
         // две ленти една под друга с обща ос на времето: кислород горе, пулс долу (не две скали върху една лента)
         val bottom = if (two) top + (axis - top) * 0.58f else axis
+        pY = Float.NaN
         val total = maxOf(v.size, 30)
         val dx = (w - left) / total.toFloat()
         var lo = 85; var hi = 100; var gs = 5
@@ -1076,9 +1135,18 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
                 if (x0 <= 0) { pen = false; continue }
                 val x = left + dx * (i + 0.5f); val yy = axis - (x0 - plo) / pr * (axis - pTop)
                 if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
+                if (i == probe.idx) pY = yy
             }
             c.drawPath(path, line)
             c.drawText("ПУЛС", w - txt.measureText("ПУЛС"), pTop + d1 * 13f, txt)
+        }
+        gLeft = left; gDx = dx
+        val k = probe.idx
+        if (k in v.indices) {
+            val x0 = v[k]; val has = if (burden) x0 >= 0 else x0 > 0
+            val p0 = if (k < pv.size) pv[k] else 0
+            val lab = probe.time(v.size, step) + (if (burden) " · ТОВАР " else " · O2 ") + (if (has) "$x0%" else "-") + (if (two) " · ПУЛС " + (if (p0 > 0) p0.toString() else "-") else "")
+            probe.draw(c, left + dx * (k + 0.5f), top, axis, w, floatArrayOf(if (has) bottom - (x0 - lo) / range * (bottom - top) else Float.NaN, pY), lab)
         }
         val sec = total * step
         val label = if (sec >= 3600) String.format(Locale.US, "%d:%02d Ч", sec / 3600, sec % 3600 / 60) else String.format(Locale.US, "%d МИН", sec / 60)
