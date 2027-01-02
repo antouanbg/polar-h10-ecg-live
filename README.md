@@ -10,6 +10,7 @@ bigeminy, couplets and runs, rhythm alerts, and a Holter-style PDF report. Open 
 | iOS (Swift) | [ios/](ios/) | planned |
 | Second sensor: Movesense MD | [movesense/](movesense/) | driver written and tested against a simulated sensor only; off by default; sensor ordered |
 | Third sensor: Wellue/Viatom O2Ring (oxygen) | [android/](android/) (`O2RingClient.kt`, `bridge_o2.py`) | live SpO2, pulse, drops and low-oxygen events on a third screen; own files `O2Ring_*.csv`; protocol taken from [viatom-ble](https://github.com/ecostech/viatom-ble) (MIT); tested against simulated packets only; off by default; not a reference for bigeminy |
+| Backend for patients, doctors and reports | [backend/](backend/) | stage 1: accounts and roles, doctor-patient link both ways, upload, analysis worker, per-upload report; tests pass, real recordings give the same counts as the desktop replay; Docker setup written but not yet run |
 
 ## What it does (desktop)
 

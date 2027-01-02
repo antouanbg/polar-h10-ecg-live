@@ -1,0 +1,9 @@
+# Вкъщи: SITE=localhost дава самоподписан сертификат (tls internal). С истински домейн Caddy взима сертификат сам.
+{$SITE} {
+	tls internal
+	encode gzip
+	request_body {
+		max_size 500MB
+	}
+	reverse_proxy api:8000
+}

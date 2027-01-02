@@ -1,0 +1,39 @@
+# Пускане: cp .env.example .env (и смени тайните), после: docker compose up -d --build
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ecg
+      POSTGRES_USER: ecg
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задай POSTGRES_PASSWORD в .env}
+    volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ecg -d ecg"]
+      interval: 5s
+      retries: 10
+  api:
+    build: {context: .., dockerfile: backend/Dockerfile}
+    restart: unless-stopped
+    depends_on: {db: {condition: service_healthy}}
+    environment: &env
+      ECG_DATABASE_URL: postgresql+psycopg://ecg:${POSTGRES_PASSWORD}@db:5432/ecg
+      ECG_SECRET: ${ECG_SECRET:?задай ECG_SECRET в .env}
+      ECG_ADMIN_EMAIL: ${ECG_ADMIN_EMAIL:-}
+    volumes: [data:/data]
+  worker:
+    build: {context: .., dockerfile: backend/Dockerfile}
+    restart: unless-stopped
+    depends_on: [api]
+    command: ["python", "-m", "app.worker"]
+    environment: *env
+    volumes: [data:/data]
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [api]
+    ports: ["${HTTPS_PORT:-8443}:443", "${HTTP_PORT:-8080}:80"]
+    environment:
+      SITE: ${SITE:-localhost}
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", caddy:/data]
+volumes: {dbdata: {}, data: {}, caddy: {}}
