@@ -24,7 +24,7 @@ import java.util.UUID
  * Известията отиват към Python (bridge_o2), който ги разчита, записва и смята. Работи отделно от ЕКГ сензорите.
  * Пръстенът държи само една връзка: докато е свързан тук, приложението ViHealth не може да го вижда (и обратно).
  *
- * Протоколът е прочетен от проекта viatom-ble (лиценз MIT). НЕ Е ПРОБВАНО НА ИСТИНСКИ ПРЪСТЕН.
+ * Протоколът е прочетен от проекта viatom-ble (лиценз MIT). Връзката и стойностите на живо са потвърдени на истински пръстен (O2Ring 2279) на 02.01.2027.
  */
 @SuppressLint("MissingPermission")
 class O2RingClient(private val ctx: Context, private val py: Handler, private val bridge: () -> PyObject?) {

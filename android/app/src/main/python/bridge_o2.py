@@ -5,7 +5,7 @@
 # Протокол (прочетен от проекта viatom-ble, лиценз MIT, github.com/ecostech/viatom-ble): на услугата
 # 14839ac4-7d7e-415c-9a42-167340cf2339 се пише заявката aa 17 e8 00 00 00 00 1b; отговорът идва като известие:
 # байт 7 кислород %, 8 пулс, 14 батерия %, 16 движение, 17 перфузия (x0,1 %), 18 дали е на пръста.
-# НЕ Е ПРОБВАНО НА ИСТИНСКИ ПРЪСТЕН.
+# Връзката и стойностите на живо са потвърдени на истински пръстен на 02.01.2027.
 import csv, datetime as dt, json, os, time
 
 VERSION = '0.11.0'
@@ -162,4 +162,67 @@ def state():
                drops4=S['drops'][4], drops3=S['drops'][3], pulse_mean=(int(round(S['pulse_sum'] / n)) if n else None),
                half_pulse_pct=(round(100.0 * S['lt48'] / n, 1) if n else None), low_now=bool(S['low_on']),
                series=S['series'], step=int(STEP), events=ev, streams_warn=warn, err=S['err'])
+    return json.dumps(out, ensure_ascii=False)
+
+
+# ---------- история: всички записи от пръстена, пазени в телефона ----------
+_hist_cache = {}
+
+
+def _summarize(path, points=360):
+    """Един файл O2Ring_o2_*.csv -> същите показатели като на живо (същият метод за спадовете) + крива за графиката."""
+    ts = []; sp = []; pu = []
+    with open(path, encoding='utf-8', newline='') as f:
+        for r in csv.reader(f):
+            if not r or r[0] == 'time' or len(r) < 7 or r[6] != '1' or not r[1] or not r[2]: continue
+            try: t = dt.datetime.strptime(r[0], '%Y-%m-%d %H:%M:%S').timestamp(); s = int(r[1]); p = int(r[2])
+            except Exception: continue
+            ts.append(t); sp.append(s); pu.append(p)
+    n = len(ts)
+    if n < 5: return None
+    worn = 0.0; lt90 = 0.0; drops = {3: 0, 4: 0}; cur = {3: None, 4: None}; win = []; prev = None
+    for t, s in zip(ts, sp):
+        dtm = min(t - prev, 2 * PERIOD + 1) if prev is not None else PERIOD
+        if prev is not None and t - prev > 60: win = []; cur = {3: None, 4: None}          # прекъсване: нов прозорец
+        prev = t; worn += dtm
+        if s < LOW: lt90 += dtm
+        win.append((t, s))
+        while win and t - win[0][0] > DROP_WIN: win.pop(0)
+        base = max(v for _, v in win)
+        for th in (3, 4):
+            if base - s >= th:
+                if cur[th] is None: cur[th] = [t, False]
+                if not cur[th][1] and t - cur[th][0] + dtm >= DROP_MIN: cur[th][1] = True; drops[th] += 1
+            else: cur[th] = None
+    hours = worn / 3600.0; step = max(STEP, (ts[-1] - ts[0]) / float(points)); series = []; b0 = ts[0]; low = 0
+    for t, s in zip(ts, sp):
+        while t - b0 >= step: series.append(low); b0 += step; low = 0
+        if low == 0 or s < low: low = s
+    series.append(low)
+    return dict(start=_ts(ts[0]), end=_ts(ts[-1]), worn_min=int(worn / 60), mean=round(sum(sp) / float(n), 1), min=min(sp), sec_lt90=int(lt90),
+                odi4=(round(drops[4] / hours, 1) if hours >= 0.25 else None), odi3=(round(drops[3] / hours, 1) if hours >= 0.25 else None),
+                drops4=drops[4], pulse_mean=int(round(sum(pu) / float(n))), half_pulse_pct=round(100.0 * sum(1 for p in pu if p < HALF_PULSE) / n, 1),
+                series=series, step=int(round(step)))
+
+
+def history(out_dir):
+    """Всички записи от пръстена в паметта на телефона, най-новите първи. Готовите файлове се смятат веднъж."""
+    live = S['files'][0] if S.get('files') else None
+    if live and 'f' in S:
+        try: S['f'][0].flush()
+        except Exception: pass
+    out = []
+    for root, _, names in os.walk(out_dir):
+        for name in names:
+            if not (name.startswith('O2Ring_o2_') and name.endswith('.csv')): continue
+            p = os.path.join(root, name)
+            try: size = os.path.getsize(p)
+            except Exception: continue
+            c = _hist_cache.get(p)
+            if c is None or c[0] != size or p == live:
+                try: c = (size, _summarize(p))
+                except Exception: c = (size, None)
+                _hist_cache[p] = c
+            if c[1]: out.append(dict(c[1], file=name, live=(p == live)))
+    out.sort(key=lambda x: x['start'], reverse=True)
     return json.dumps(out, ensure_ascii=False)
