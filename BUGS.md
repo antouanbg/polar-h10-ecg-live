@@ -56,3 +56,5 @@ the fix has not been confirmed on real hardware.
 1. Reproduce it by replaying the recorded ECG file through the same engine (`ecg_live.py`), outside the app.
 2. Fix it, then replay that recording and at least one long unrelated recording to confirm that nothing else moved.
 3. Patch number goes up (X.Y.**Z**), desktop and Android together, and the entry is added here.
+
+- 2027-01-02, Android 0.16.0 (build 34): did not compile - a second `val bat` in `refreshO2` (the battery was already on the connection row). Caught by the build check before release; fixed in build 35, same version. The APK on Drive stayed at 0.15.0 in between.

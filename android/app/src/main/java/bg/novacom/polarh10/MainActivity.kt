@@ -729,9 +729,9 @@ class MainActivity : Activity() {
         }
         vO2Pulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
         val p = o.optInt("pulse", 60); vO2Pulse.setTextColor(if (o.isNull("pulse")) Y else if (p < 48) Y else G)
-        val bat = o.optInt("battery", -1)
+        val batPct = o.optInt("battery", -1)
         val ck = if (o.isNull("clock_diff")) (if (o.optString("clock_state") == "done") "НЕПРОВЕРЕН" else "ПРОВЕРЯВАМ") else (if (Math.abs(o.optInt("clock_diff")) <= 30) "ВЕРЕН (" + sgn(o.optInt("clock_diff")) + " СЕК)" else "РАЗМИНАВАНЕ " + sgn(o.optInt("clock_diff")) + " СЕК")
-        vO2Info.text = "БАТЕРИЯ " + (if (bat in 0..100) "$bat%" else "-") + "   ЧАСОВНИК " + ck + "\nПЕРФУЗИЯ " + dec(o, "pi", "%") + "   ДВИЖЕНИЕ " + num(o, "motion") + (if (!o.isNull("pulse") && p < 48) "   ПУЛС ПОД 48: БИГЕМИНИЯ?" else "")
+        vO2Info.text = "БАТЕРИЯ " + (if (batPct in 0..100) "$batPct%" else "-") + "   ЧАСОВНИК " + ck + "\nПЕРФУЗИЯ " + dec(o, "pi", "%") + "   ДВИЖЕНИЕ " + num(o, "motion") + (if (!o.isNull("pulse") && p < 48) "   ПУЛС ПОД 48: БИГЕМИНИЯ?" else "")
         vO2Stats.text = "СРЕДЕН " + dec(o, "mean", "%") + "   НАЙ-НИСЪК " + num(o, "min", "%") + "\n" +
             "ПОД 90%: " + o.optInt("sec_lt90") + " СЕК   НОСЕН " + o.optInt("worn_min") + " МИН\n" +
             "СПАДОВЕ НА ЧАС: 4% " + dec(o, "odi4") + " · 3% " + dec(o, "odi3") + "\n" +
