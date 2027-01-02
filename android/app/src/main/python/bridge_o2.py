@@ -8,7 +8,7 @@
 # Връзката и стойностите на живо са потвърдени на истински пръстен на 02.01.2027.
 import csv, datetime as dt, json, os, time
 
-VERSION = '0.12.0'
+VERSION = '0.12.1'
 REQUEST_HEX = 'aa17e8000000001b'
 PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
 SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"
@@ -29,7 +29,7 @@ def start(out_dir, record):
     stop(); S.clear(); now = time.time()
     S.update(t0=now, events=[], files=[], record=bool(record), last=None, cur=None, n=0, sum=0, min=None, lt90=0.0, lt48=0, pulse_sum=0,
              win=[], drop={3: None, 4: None}, drops={3: 0, 4: 0}, low_t=None, low_on=False, off=False, gone=False, worn_sec=0.0,
-             series=[], sb=None, battery=-1, err='')
+             series=[], pseries=[], sb=None, battery=-1, err='')
     if record:
         stamp = dt.datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M%S')
         day = os.path.join(out_dir, dt.datetime.fromtimestamp(now).strftime('%Y-%m-%d')); os.makedirs(day, exist_ok=True)
@@ -127,18 +127,19 @@ def feed_packet(hexdata, t):
             d = S['drop'][th]
             if not d[1] and t - d[0] + dtm >= DROP_MIN: d[1] = True; S['drops'][th] += 1     # + една стъпка: 3 поредни отчета през 4 сек са 12 сек, както във файловете
         else: S['drop'][th] = None
-    _graph(t, spo2)
+    _graph(t, spo2, pulse)
     return ''
 
 
-def _graph(t, spo2):
-    """Най-ниската стойност за всеки STEP секунди (0 = няма стойност)."""
+def _graph(t, spo2, pulse=0):
+    """За всеки STEP секунди: най-ниският кислород и средният пулс (0 = няма стойност)."""
     b = S['sb']
-    if b is None: S['sb'] = b = [t, 0]
+    if b is None: S['sb'] = b = [t, 0, 0, 0]
     while t - b[0] >= STEP:
-        S['series'].append(b[1]); S['sb'] = b = [b[0] + STEP, 0]
-        if len(S['series']) > 6000: del S['series'][:1000]
+        S['series'].append(b[1]); S['pseries'].append(int(round(b[2] / float(b[3]))) if b[3] else 0); S['sb'] = b = [b[0] + STEP, 0, 0, 0]
+        if len(S['series']) > 6000: del S['series'][:1000]; del S['pseries'][:1000]
     if spo2 and (b[1] == 0 or spo2 < b[1]): b[1] = spo2
+    if pulse: b[2] += pulse; b[3] += 1
 
 
 def state():
@@ -161,7 +162,7 @@ def state():
                odi4=(round(S['drops'][4] / hours, 1) if hours >= 0.25 else None), odi3=(round(S['drops'][3] / hours, 1) if hours >= 0.25 else None),
                drops4=S['drops'][4], drops3=S['drops'][3], pulse_mean=(int(round(S['pulse_sum'] / n)) if n else None),
                half_pulse_pct=(round(100.0 * S['lt48'] / n, 1) if n else None), low_now=bool(S['low_on']),
-               series=S['series'], step=int(STEP), events=ev, streams_warn=warn, err=S['err'])
+               series=S['series'], pulse_series=S['pseries'], step=int(STEP), events=ev, streams_warn=warn, err=S['err'])
     return json.dumps(out, ensure_ascii=False)
 
 
@@ -194,15 +195,16 @@ def _summarize(path, points=360):
                 if cur[th] is None: cur[th] = [t, False]
                 if not cur[th][1] and t - cur[th][0] + dtm >= DROP_MIN: cur[th][1] = True; drops[th] += 1
             else: cur[th] = None
-    hours = worn / 3600.0; step = max(STEP, (ts[-1] - ts[0]) / float(points)); series = []; b0 = ts[0]; low = 0
-    for t, s in zip(ts, sp):
-        while t - b0 >= step: series.append(low); b0 += step; low = 0
+    hours = worn / 3600.0; step = max(STEP, (ts[-1] - ts[0]) / float(points)); series = []; pser = []; b0 = ts[0]; low = 0; ps = 0; pn = 0
+    for t, s, p in zip(ts, sp, pu):
+        while t - b0 >= step: series.append(low); pser.append(int(round(ps / float(pn))) if pn else 0); b0 += step; low = 0; ps = 0; pn = 0
         if low == 0 or s < low: low = s
-    series.append(low)
+        ps += p; pn += 1
+    series.append(low); pser.append(int(round(ps / float(pn))) if pn else 0)
     return dict(start=_ts(ts[0]), end=_ts(ts[-1]), worn_min=int(worn / 60), mean=round(sum(sp) / float(n), 1), min=min(sp), sec_lt90=int(lt90),
                 odi4=(round(drops[4] / hours, 1) if hours >= 0.25 else None), odi3=(round(drops[3] / hours, 1) if hours >= 0.25 else None),
                 drops4=drops[4], pulse_mean=int(round(sum(pu) / float(n))), half_pulse_pct=round(100.0 * sum(1 for p in pu if p < HALF_PULSE) / n, 1),
-                series=series, step=int(round(step)))
+                series=series, pulse_series=pser, pulse_min=min(pu), pulse_max=max(pu), step=int(round(step)))
 
 
 def history(out_dir):

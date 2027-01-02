@@ -515,7 +515,7 @@ class MainActivity : Activity() {
         root.addView(sep())
         vHistInfo = tv("", 18f, G); vHistInfo.setLineSpacing(dp(2f).toFloat(), 1f); root.addView(vHistInfo)
         histGraph = O2View(this, G, DIM, Y, font, dp(1f).toFloat())
-        histGraph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(170f))
+        histGraph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(250f))
         root.addView(histGraph)
         root.addView(sep())
         vHistList = tv("", 17f, G); vHistList.setLineSpacing(dp(2f).toFloat(), 1f)
@@ -551,11 +551,11 @@ class MainActivity : Activity() {
         sb.append("\nНОСЕН ").append(o.optInt("worn_min") / 60).append(" Ч ").append(o.optInt("worn_min") % 60).append(" МИН")
         sb.append("\nКИСЛОРОД: СРЕДЕН ").append(dec(o, "mean", "%")).append(" · НАЙ-НИСЪК ").append(num(o, "min", "%")).append(" · ПОД 90%: ").append(o.optInt("sec_lt90")).append(" СЕК")
         sb.append("\nСПАДОВЕ НА ЧАС: 4% ").append(dec(o, "odi4")).append(" · 3% ").append(dec(o, "odi3")).append("  (ОБЩО 4%: ").append(o.optInt("drops4")).append(")")
-        sb.append("\nПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" · ПОД 48 (ОРИЕНТИР) ").append(dec(o, "half_pulse_pct", "%"))
+        sb.append("\nПУЛС СРЕДЕН ").append(num(o, "pulse_mean")).append(" (").append(num(o, "pulse_min")).append("–").append(num(o, "pulse_max")).append(") · ПОД 48 (ОРИЕНТИР) ").append(dec(o, "half_pulse_pct", "%"))
         if (o2HistState == "зареждам") sb.append("\nОБНОВЯВАМ ...")
         vHistInfo.text = sb
         val sr = o.optJSONArray("series")
-        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); histGraph.set(a, o.optInt("step", 10)) }
+        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); val pr = o.optJSONArray("pulse_series"); val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i); histGraph.set(a, o.optInt("step", 10), pa) }
         val list = StringBuilder("ВСИЧКИ ЗАПИСИ (НАЧАЛО · НОСЕН · СРЕДЕН · НАЙ-НИСЪК · СПАДОВЕ 4% НА ЧАС)\n")
         for (i in 0 until o2Hist.length()) { val x = o2Hist.optJSONObject(i) ?: continue; list.append(if (i == o2HistIdx) "> " else "  ").append(histLine(x)).append("\n") }
         list.append("\nСПАДОВЕТЕ СА ПО СОБСТВЕН МЕТОД И НЕ СА СРАВНИМИ С ДРУГИ УРЕДИ. ПРЕСЯВАНЕ, НЕ ДИАГНОЗА.")
@@ -585,7 +585,7 @@ class MainActivity : Activity() {
         if (!land) right.addView(sep())
         right.addView(tv("КИСЛОРОД ВЪВ ВРЕМЕТО (%) · ЧЕРТАТА Е 90%", 17f, DIM))
         o2Graph = O2View(this, G, DIM, Y, font, dp(1f).toFloat())
-        o2Graph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 260f else 150f), 1f)
+        o2Graph.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 300f else 210f), 1f)
         right.addView(o2Graph)
         right.addView(sep())
         vO2Last = tv("", 18f, G); vO2Last.maxLines = 1; vO2Last.ellipsize = TextUtils.TruncateAt.END
@@ -622,7 +622,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.12.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.12.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -642,7 +642,7 @@ class MainActivity : Activity() {
         val ev = o.optJSONArray("events"); val e0 = if (ev != null && ev.length() > 0) ev.optJSONArray(0) else null
         if (e0 != null) { vO2Last.text = ("ПОСЛЕДНО: " + e0.optString(0) + " " + e0.optString(1)).uppercase(); vO2Last.setTextColor(if (e0.optString(1) == "нисък кислород") RED else G) } else vO2Last.text = ""
         val sr = o.optJSONArray("series")
-        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); o2Graph.set(a, o.optInt("step", 10)) }
+        if (sr != null) { val a = IntArray(sr.length()); for (i in 0 until sr.length()) a[i] = sr.optInt(i); val pr = o.optJSONArray("pulse_series"); val pa = IntArray(pr?.length() ?: 0); for (i in pa.indices) pa[i] = pr!!.optInt(i); o2Graph.set(a, o.optInt("step", 10), pa) }
     }
 
     private fun msWanted(): Boolean = if (EcgService.running) EcgService.msEnabled else getSharedPreferences("cfg", 0).getBoolean("movesense", false)
@@ -682,7 +682,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.12.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.12.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -928,11 +928,19 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
 
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
 
-    fun set(a: IntArray, s: Int) { v = a; step = if (s > 0) s else 10; invalidate() }
+    private var pv: IntArray = IntArray(0)
+
+    /** a = най-ниският кислород за всяка стъпка, p = средният пулс за същата стъпка (0 = няма стойност). */
+    fun set(a: IntArray, s: Int, p: IntArray = IntArray(0)) { v = a; pv = p; step = if (s > 0) s else 10; invalidate() }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
-        val left = d1 * 30f; val bottom = h - d1 * 18f; val top = d1 * 4f
+        val left = d1 * 30f; val axis = h - d1 * 18f; val top = d1 * 4f
+        val two = pv.isNotEmpty()
+        // две ленти една под друга с обща ос на времето: кислород горе, пулс долу (не две скали върху една лента)
+        val bottom = if (two) top + (axis - top) * 0.58f else axis
+        val total = maxOf(v.size, 30)
+        val dx = (w - left) / total.toFloat()
         var lo = 85; val hi = 100
         for (x in v) if (x in 50..84 && x - 2 < lo) lo = x - 2
         val range = (hi - lo).toFloat()
@@ -941,11 +949,8 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
             val yy = bottom - (gv - lo) / range * (bottom - top)
             c.drawLine(left, yy, w, yy, if (gv == 90) low else grid); c.drawText(gv.toString(), 0f, yy + d1 * 5f, txt); gv += 5
         }
-        val n = v.size
-        val total = maxOf(n, 30)
-        val dx = (w - left) / total.toFloat()
         path.reset(); var pen = false
-        for (i in 0 until n) {
+        for (i in 0 until v.size) {
             val x0 = v[i]
             if (x0 <= 0) { pen = false; continue }
             val x = left + dx * (i + 0.5f); val yy = bottom - (x0 - lo) / range * (bottom - top)
@@ -953,6 +958,31 @@ class O2View(context: Context, g: Int, dim: Int, yel: Int, font: Typeface, priva
             if (x0 < 90) c.drawCircle(x, yy, d1 * 2f, dot)
         }
         c.drawPath(path, line)
+        if (two) {
+            c.drawText("O2 %", w - txt.measureText("O2 %"), top + d1 * 13f, txt)
+            val pTop = bottom + d1 * 14f
+            var plo = 40; var phi = 100
+            for (x in pv) if (x > 0) { if (x - 3 < plo) plo = x - 3; if (x + 3 > phi) phi = x + 3 }
+            plo = plo / 10 * 10; phi = (phi + 9) / 10 * 10
+            val pr = (phi - plo).toFloat()
+            val stepG = if (pr > 80) 40 else 20
+            var g2 = plo
+            while (g2 <= phi) {
+                val yy = axis - (g2 - plo) / pr * (axis - pTop)
+                c.drawLine(left, yy, w, yy, grid); c.drawText(g2.toString(), 0f, yy + d1 * 5f, txt); g2 += stepG
+            }
+            val y48 = axis - (48 - plo) / pr * (axis - pTop)                 // под 48: ориентир за слабите удари
+            if (48 > plo) c.drawLine(left, y48, w, y48, low)
+            path.reset(); pen = false
+            for (i in 0 until minOf(pv.size, total)) {
+                val x0 = pv[i]
+                if (x0 <= 0) { pen = false; continue }
+                val x = left + dx * (i + 0.5f); val yy = axis - (x0 - plo) / pr * (axis - pTop)
+                if (!pen) { path.moveTo(x, yy); pen = true } else path.lineTo(x, yy)
+            }
+            c.drawPath(path, line)
+            c.drawText("ПУЛС", w - txt.measureText("ПУЛС"), pTop + d1 * 13f, txt)
+        }
         val sec = total * step
         val label = if (sec >= 3600) String.format(Locale.US, "%d:%02d Ч", sec / 3600, sec % 3600 / 60) else String.format(Locale.US, "%d МИН", sec / 60)
         c.drawText("0", left, h - d1 * 2f, txt)
