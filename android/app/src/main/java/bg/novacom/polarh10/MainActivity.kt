@@ -95,6 +95,7 @@ class MainActivity : Activity() {
     private lateinit var vC3: TextView
     private lateinit var vC4: TextView
     private lateinit var vQt: TextView
+    private lateinit var vCi: TextView
     private lateinit var vLast: TextView
     private lateinit var vEvents: TextView
     private lateinit var vStop: TextView
@@ -249,6 +250,7 @@ class MainActivity : Activity() {
         val p1 = pair(left); vC1 = p1.first; vC2 = p1.second
         val p2 = pair(left); vC3 = p2.first; vC4 = p2.second
         vQt = tv("", 18f, G); vQt.maxLines = 1; left.addView(vQt)
+        vCi = tv("", 18f, G); vCi.maxLines = 1; left.addView(vCi)
 
         ecg = EcgView(this, G); ecg.layoutParams = LinearLayout.LayoutParams(MATCH, dp(if (big) 170f else if (land) 80f else 70f))
         if (!land) right.addView(sep())
@@ -427,6 +429,7 @@ class MainActivity : Activity() {
         sb.append("БИГЕМИНИЯ  ").append(pc(o, "bigeminy")).append("\n")
         sb.append("ДВОЙКИ / СЕРИИ  ").append(o.optInt("pairs")).append(" / ").append(o.optInt("runs")).append("\n")
         sb.append("QTc        ").append(if (o.isNull("qtc")) "-" else o.optInt("qtc").toString() + " MS").append("\n")
+        val ci = o.optJSONObject("coupling"); sb.append("СЦЕПЛЕНИЕ  ").append(if (ci == null) "-" else ci.optInt("median").toString() + " MS").append("\n")
         sb.append("СЛЕД QT    ").append(if (o.isNull("qt_margin")) "-" else sgn(o.optInt("qt_margin")) + " MS").append(" · УЯЗВ. ЗОНА ").append(o.optInt("ront")).append("\n")
         if (o.has("lost_sec")) sb.append("ИЗГУБЕНИ   ").append(o.optDouble("lost_sec")).append(" СЕК\n")
         return sb
@@ -535,7 +538,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.10.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.11.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -594,7 +597,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.10.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.11.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -636,6 +639,10 @@ class MainActivity : Activity() {
         val ront = o.optInt("ront")
         vQt.text = if (o.isNull("qt_margin")) "СЛАБ УДАР СЛЕД QT -" else "СЛАБ УДАР СЛЕД QT " + sgn(o.optInt("qt_margin")) + " MS (МИН " + sgn(o.optInt("qt_margin_min")) + ") · УЯЗВ. ЗОНА " + ront
         vQt.setTextColor(if (ront > 0) RED else G)
+        // Интервал на сцепление: от началото на нормалния удар до началото на слабия (медиана за записа и променливост).
+        val ci = o.optJSONObject("coupling")
+        vCi.text = if (ci == null) "СЦЕПЛЕНИЕ -" else "СЦЕПЛЕНИЕ " + ci.optInt("median") + " MS (" + ci.optInt("p5") + "–" + ci.optInt("p95") + ")" +
+            (if (ci.isNull("sd_corr")) "" else " · ПРОМЕНЛ. " + String.format(Locale.US, "%.0f", ci.optDouble("sd_corr"))) + (if (ci.isNull("last")) "" else " · ПОСЛ. " + ci.optInt("last"))
 
         val ev = o.optJSONArray("events")
         val e0 = if (ev != null && ev.length() > 0) ev.optJSONArray(0) else null

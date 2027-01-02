@@ -8,7 +8,7 @@
 # НЕ Е ПРОБВАНО НА ИСТИНСКИ ПРЪСТЕН.
 import csv, datetime as dt, json, os, time
 
-VERSION = '0.10.1'
+VERSION = '0.11.0'
 REQUEST_HEX = 'aa17e8000000001b'
 PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
 SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"

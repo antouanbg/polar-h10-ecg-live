@@ -88,6 +88,7 @@ def analyse(path):
         pairs_same_shape=int(getattr(L, 'pair_same', 0)), pairs_first_differs=int(getattr(L, 'pair_diff', 0)),
         qt=(dict(qt=L.iv['qt'], qtc_bazett=L.iv['qtc_bazett'], qtc_fridericia=L.iv['qtc_fridericia']) if L.iv else None),
         qt_margin=(dict(mean_ms=round(L.cpl_sum / L.cpl_n), min_ms=round(L.cpl_min), in_vulnerable_zone=int(L.ront), of=int(L.cpl_n)) if L.cpl_n else None),
+        coupling=(L.coupling() if hasattr(L, 'coupling') else None),
         holter=[[a, b] for a, b in rows],
         hours=[dict(hour=k, beats=v[0], weak=v[1], burden_pct=round(100.0 * v[1] / v[0], 2) if v[0] else None, unclear=v[2]) for k, v in sorted(hours.items())],
         notes=([] if acc_rows else ['няма данни от акселерометъра: без поза и движение']),

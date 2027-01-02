@@ -292,6 +292,23 @@ ALARM_KINDS = ('двойка', 'камерна поредица', 'камерн�
                'пауза', 'изпуснат удар', 'уязвима зона', 'дълъг QTc', 'тахикардия в покой', 'внезапна тахикардия')
 
 
+def qrs_onset_before(x, c, up=8):
+    """Колко ms преди точката на удара c (индекс в x) започва QRS. Сигналът се сгъстява 8 пъти (около 1 ms стъпка);
+    началото е мястото, от което наклонът остава под прага 12 ms назад. Връща None, ако няма достатъчно сигнал.
+    Служи за интервала на сцепление "начало-начало", както се мери на 12 отвеждания: при широк слаб удар точката
+    на удара е около 70 ms след началото, при нормалния около 23 ms (проверено на 328 двойки, 01.01.2027)."""
+    a = c - int(0.25 * HZ); b = c + int(0.08 * HZ)
+    if a < 0 or b >= len(x): return None
+    y = x[a:b] - np.median(x[a:a + 10]); n = len(y)
+    z = np.interp(np.arange(0, n - 1, 1.0 / up), np.arange(n), y); f = HZ * up
+    cc = int(0.25 * f); w = int(0.06 * f)
+    k = cc - w + int(np.argmax(np.abs(z[cc - w:cc + w])))
+    d = np.abs(np.gradient(z)); base = float(np.median(d[:int(0.08 * f)])) + 1e-9
+    thr = max(6.0 * base, 0.08 * float(d[max(0, k - int(0.08 * f)):k + 1].max())); q = int(0.012 * f); j = k
+    while j > int(0.02 * f) and not np.all(d[j - q:j] < thr): j -= 1
+    return (cc - j) / f * 1000.0
+
+
 def strip_check(x, beats, ev_off, usual_uv, motion_mg=0.0, had_gap=False):
     """Проверка на лента около тревога: прилича ли на истинско събитие или на смущение.
     x - отчетите (микроволти); beats - [(секунда от началото на лентата, етикет)]; ev_off - на коя секунда е тревогата;
@@ -344,6 +361,8 @@ class LiveECG:
         self.hr10 = collections.deque(maxlen=10); self.tachy_ms = self.brady_ms = self.irr_ms = 0.0
         self._jq = collections.deque(maxlen=16); self._jump_t = -1e9
         self.pair_same = 0; self.pair_diff = 0; self._pair_note = ''
+        self.ci_recent = collections.deque(maxlen=64)       # (час на удара, сцепление) за записа във файла с ударите
+        self.ci = []; self.ci_last = None                   # сцепление: (ms, предходен синусов интервал или None, предходен интервал, час)
         self.wtpl = collections.deque(maxlen=30); self._wpend = None      # форми на обичайния слаб удар (единични, между два нормални)
         self._tachy_s = self._brady_s = 0.0; self._tachy_on = self._brady_on = False
         self.beats = []                                   # приети удари: (време, интервал ms, етикет, сходство)
@@ -579,6 +598,18 @@ class LiveECG:
             self.tpl.clear(); self._wpend = None; self.amp.clear(); self.pol.clear(); self.rrn.clear(); self.rr3.clear(); self._qt_reset()
             self.relearn_t = t
             self._ev(t, 'нов образец', 'много поредни равни удари излизаха неясни - запомненото беше от смущения; уча наново')
+        # Интервал на сцепление (начало на нормалния QRS -> начало на слабия): само за слаб удар точно след нормален.
+        if lab == 'W' and rr and self.beats and self.beats[-1][2] == 'N' and 250 < rr < 1200:
+            try:
+                ow = qrs_onset_before(hp, p); on = qrs_onset_before(hp, p - int(round(rr * HZ / 1000.0)))
+                ci = rr + on - ow if (ow is not None and on is not None and abs(on - ow) < 90) else rr
+                prev = self.beats[-1][1]
+                base = float(np.median(self.rrn)) if len(self.rrn) >= 4 else None
+                # само истински ранни удари: под 900 ms и по-къси от обичайния нормален интервал (иначе е закъснял или слят удар)
+                if 300 < ci < 900 and (base is None or ci < 0.92 * base):
+                    self.ci.append((float(ci), float(prev) if (prev and 400 < prev < 1800 and len(self.beats) > 1 and self.beats[-2][2] == 'N') else None, float(prev) if prev else None, t))
+                    self.ci_last = float(ci); self.ci_recent.append((t, float(ci)))
+            except Exception: pass
         # Образец на обичайния слаб удар и проверка на двойките по него (виж _pair_check).
         if lab == 'W':
             if self.wrun == 1 and self._wpend is not None: self._pair_check(t, w0, hp, p)
@@ -928,6 +959,22 @@ class LiveECG:
 
     # --- за екрана и доклада ---
     def valid(self): return self.total['N'] + self.total['W'] + self.total['S']
+
+    def coupling(self):
+        """Интервал на сцепление за записа: брой, медиана, 5-95%, и променливост по приетия начин - разсейване на
+        сцеплението, разделено на корен от предходния синусов интервал (в секунди), средно по групи от 20 поредни
+        удара (van Huls van Taxis 2018; за ориентир там: около 35 при постоянно и около 74 при променливо сцепление).
+        Само слаби удари точно след нормален; вътре в бигеминия предходният удар също е нормален и влизат."""
+        v = [q[0] for q in self.ci]
+        if len(v) < 5: return None
+        a = np.array(v); out = dict(n=len(v), median=int(round(float(np.median(a)))), p5=int(round(float(np.percentile(a, 5)))),
+                                    p95=int(round(float(np.percentile(a, 95)))), last=int(round(self.ci_last)) if self.ci_last else None, sd_corr=None, delta=None)
+        ok = [(q[0], q[1]) for q in self.ci if q[1] and q[0] < 0.92 * q[1]]
+        k = [c / math.sqrt(r / 1000.0) for c, r in ok]; raw = [c for c, r in ok]
+        if len(k) >= 20:
+            g = [float(np.std(k[i:i + 20])) for i in range(0, len(k) - 19, 20)]; dl = [max(raw[i:i + 20]) - min(raw[i:i + 20]) for i in range(0, len(raw) - 19, 20)]
+            out['sd_corr'] = round(float(np.mean(g)), 1); out['delta'] = int(round(float(np.median(dl))))
+        return out
     def pct_total(self, lab='W'):
         v = self.valid(); return (100.0 * self.total[lab] / v) if v else 0.0
     def pct_bigeminy(self):
@@ -970,6 +1017,10 @@ class LiveECG:
             if self.cpl_n: L.append('  %-36s средно %+d ms, най-малко %+d ms; в уязвимата зона (преди края на QT): %d от %d' % ('Слаб удар спрямо края на QT:', round(self.cpl_sum / self.cpl_n), round(self.cpl_min), self.ront, self.cpl_n))
             L.append('  %-36s %s / %d ms' % ('PR / ширина на QRS:', ('%d ms' % self.iv['pr']) if self.iv['pr'] else '-', self.iv['qrs']))
             L.append('  (QT, PR и QRS са ориентир от едно отвеждане, грешка около 20-30 ms.)')
+        c = self.coupling()
+        if c:
+            L.append('  %-36s %d ms (5-95%%: %d-%d), по %d удара%s' % ('Интервал на сцепление (начало-начало):', c['median'], c['p5'], c['p95'], c['n'],
+                     ('; променливост %s (около 35 = постоянно, около 74 = променливо), размах по 20 удара %d ms' % (_f(c['sd_corr'], 1), c['delta'])) if c['sd_corr'] is not None else ''))
         L.append('  ' + ABBR)
         return L
 
