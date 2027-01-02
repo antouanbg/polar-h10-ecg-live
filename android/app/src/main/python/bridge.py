@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.15.0'
+VERSION = '0.16.0'
 HZ = E.HZ
 PREFIX = 'PolarH10'                 # начало на името на файловете; второто копие на моста (bridge_ms) го сменя на Movesense
 S = {}
@@ -60,13 +60,15 @@ def _event(t, kind, detail=''):
     S['events'].append((t, kind, detail)); del S['events'][:-400]
     if 'f_ev' in S:
         S['f_ev'][1].writerow([_ts(t), kind, detail]); S['f_ev'][0].flush()
-    if kind in E.ALARM_KINDS: S['pend'].append([t, kind, detail, False])         # лентата се прави след 6 сек, за да има и какво следва
+    if kind in E.ALARM_KINDS or kind == MARK: S['pend'].append([t, kind, detail, False])         # лентата се прави след 6 сек, за да има и какво следва
     elif kind == 'поправка':                                 # програмата сама е отменила последната тревога
         for q in S['pend'][-1:]: q[3] = True
         if not S['pend'] and S['strips'] and t - S['strips'][-1]['epoch'] < 20: S['strips'][-1]['withdrawn'] = True; S['strips_n'] += 1
 
 
 STRIP_BEFORE = 6.0; STRIP_AFTER = 6.0
+MARK = 'отбелязано от мен'          # бутонът "Усещам нещо": лента с 14 сек преди и 6 сек след (колкото пази буферът)
+MARK_BEFORE = 14.0
 
 
 def _make_strips(t_now):
@@ -75,7 +77,7 @@ def _make_strips(t_now):
     while S['pend'] and t_now - S['pend'][0][0] >= STRIP_AFTER:
         t, kind, detail, withdrawn = S['pend'].pop(0)
         buf = L.buf; n = len(buf)
-        i1 = n - int(round((t_now - (t + STRIP_AFTER)) * HZ)); i0 = i1 - int(round((STRIP_BEFORE + STRIP_AFTER) * HZ))
+        i1 = n - int(round((t_now - (t + STRIP_AFTER)) * HZ)); i0 = i1 - int(round(((MARK_BEFORE if kind == MARK else STRIP_BEFORE) + STRIP_AFTER) * HZ))
         if i1 <= 0 or i1 - max(0, i0) < HZ * 4: continue
         i0 = max(0, i0); x = [int(v) for v in buf[i0:i1]]; t_start = t + STRIP_AFTER - len(x) / HZ
         beats = [[round(b[0] - t_start, 2), b[2]] for b in L.beats[-60:] if t_start <= b[0] <= t + STRIP_AFTER]

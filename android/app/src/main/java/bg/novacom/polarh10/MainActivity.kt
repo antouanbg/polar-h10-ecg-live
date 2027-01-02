@@ -717,7 +717,7 @@ class MainActivity : Activity() {
         val warn = o.optString("streams_warn")
         if (warn.isNotEmpty() && c.startsWith("свързан")) { vO2Conn.text = "● $warn"; vO2Conn.setTextColor(RED) }
         else { vO2Conn.text = (c + bat).uppercase(); vO2Conn.setTextColor(if (c.startsWith("свързан")) G else Y) }
-        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.15.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
+        if (!o.optBoolean("ready", false)) { vVer.text = "ВЕРСИЯ 0.16.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО"); return }
         val el = o.optInt("elapsed")
         vVer.text = String.format(Locale.US, "ВЕРСИЯ %s · ЗАПИС %02d:%02d:%02d · %.1f MB", o.optString("version"), el / 3600, el % 3600 / 60, el % 60, o.optLong("bytes") / 1048576.0)
         val worn = o.optBoolean("worn", true)
@@ -729,7 +729,9 @@ class MainActivity : Activity() {
         }
         vO2Pulse.text = if (o.isNull("pulse")) "-" else o.optInt("pulse").toString() + " /МИН"
         val p = o.optInt("pulse", 60); vO2Pulse.setTextColor(if (o.isNull("pulse")) Y else if (p < 48) Y else G)
-        vO2Info.text = "ПЕРФУЗИЯ " + dec(o, "pi", "%") + "   ДВИЖЕНИЕ " + num(o, "motion") + (if (!o.isNull("pulse") && p < 48) "   ПУЛС ПОД 48: БИГЕМИНИЯ?" else "")
+        val bat = o.optInt("battery", -1)
+        val ck = if (o.isNull("clock_diff")) (if (o.optString("clock_state") == "done") "НЕПРОВЕРЕН" else "ПРОВЕРЯВАМ") else (if (Math.abs(o.optInt("clock_diff")) <= 30) "ВЕРЕН (" + sgn(o.optInt("clock_diff")) + " СЕК)" else "РАЗМИНАВАНЕ " + sgn(o.optInt("clock_diff")) + " СЕК")
+        vO2Info.text = "БАТЕРИЯ " + (if (bat in 0..100) "$bat%" else "-") + "   ЧАСОВНИК " + ck + "\nПЕРФУЗИЯ " + dec(o, "pi", "%") + "   ДВИЖЕНИЕ " + num(o, "motion") + (if (!o.isNull("pulse") && p < 48) "   ПУЛС ПОД 48: БИГЕМИНИЯ?" else "")
         vO2Stats.text = "СРЕДЕН " + dec(o, "mean", "%") + "   НАЙ-НИСЪК " + num(o, "min", "%") + "\n" +
             "ПОД 90%: " + o.optInt("sec_lt90") + " СЕК   НОСЕН " + o.optInt("worn_min") + " МИН\n" +
             "СПАДОВЕ НА ЧАС: 4% " + dec(o, "odi4") + " · 3% " + dec(o, "odi3") + "\n" +
@@ -755,7 +757,7 @@ class MainActivity : Activity() {
     private fun pc(o: JSONObject, k: String): String = if (o.isNull(k)) "-" else String.format(Locale.US, "%.1f", o.optDouble(k)).replace('.', ',') + "%"
 
     private val redKinds = listOf("тахикардия в покой", "внезапна тахикардия", "уязвима зона", "камерна тахикардия", "продължителна камерна тахикардия", "пауза", "дълъг QTc", "неравен ритъм", "предсърдно мъждене", "камерно мъждене", "лош сигнал", "прекъсване")
-    private val calmKinds = listOf("начало на записа", "връзка с колана", "сигналът се върна", "поправка")
+    private val calmKinds = listOf("часовникът на пръстена е верен", "часовникът на пръстена е сверен", "начало на записа", "връзка с колана", "сигналът се върна", "поправка")
     private fun sgn(v: Int): String = if (v >= 0) "+$v" else v.toString()
 
     private fun colorOf(kind: String): Int = if (kind in redKinds) RED else if (kind in calmKinds) G else Y
@@ -778,7 +780,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.15.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.16.0 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")

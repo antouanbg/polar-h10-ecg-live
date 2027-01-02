@@ -4,7 +4,7 @@
 Товарът е както в справката: слаби удари от всички разпознати (нормални + слаби + ранни), неясните не се броят."""
 import csv, datetime as dt, json, os
 
-VERSION = '0.13.0'
+VERSION = '0.16.0'
 SENSORS = ('PolarH10', 'Movesense')
 VALID = ('нормален', 'слаб', 'ранен с обичайна форма')
 _cache = {}
@@ -60,19 +60,23 @@ def summarize(path, points=180):
     pser = [(int(round(60000.0 * c[3] / c[2])) if c[2] and c[0] >= 10 else 0) for c in b]
     pp = [p for p in pser if p]
     # събития от същия запис
-    alarms = {}; gaps = 0; kinds = _alarm_kinds()
+    alarms = {}; gaps = 0; kinds = _alarm_kinds(); aser = [0] * nb; marks = 0
     ev = path.replace('_beats_', '_events_')
     if os.path.exists(ev):
         with open(ev, encoding='utf-8', newline='') as f:
             for r in csv.reader(f):
                 if len(r) < 2 or r[0] == 'time': continue
+                if r[1] in kinds or r[1] == 'отбелязано от мен':
+                    te = _t(r[0])
+                    if te is not None and start <= te <= end: aser[min(nb - 1, int((te - start).total_seconds() // step))] += 1 if r[1] in kinds else 100
+                if r[1] == 'отбелязано от мен': marks += 1
                 if r[1] in kinds: alarms[r[1]] = alarms.get(r[1], 0) + 1
                 elif r[1] in ('прекъсване', 'няма ЕКГ поток', 'връзката прекъсна'): gaps += 1
     return dict(start=start.strftime('%Y-%m-%d %H:%M:%S'), end=end.strftime('%Y-%m-%d %H:%M:%S'), rec_min=int(round(rec_min)),
                 beats=n, weak=weak, early=early, unclear=len(rows) - n, burden=round(100.0 * weak / n, 2),
                 pulse_mean=(int(round(60000.0 * len(rrs) / sum(rrs))) if rrs else None), pulse_min=(min(pp) if pp else None), pulse_max=(max(pp) if pp else None),
                 coupling=(cis[len(cis) // 2] if len(cis) >= 5 else None), coupling_n=len(cis), alarms=alarms, alarms_n=sum(alarms.values()), gaps=gaps,
-                hourly=hourly, series=series, pulse_series=pser, step=int(round(step)))
+                hourly=hourly, alarm_series=aser, marks=marks, series=series, pulse_series=pser, step=int(round(step)))
 
 
 def history(out_dir, live_json='[]'):

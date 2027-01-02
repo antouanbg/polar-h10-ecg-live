@@ -8,7 +8,7 @@
 # Връзката и стойностите на живо са потвърдени на истински пръстен на 02.01.2027.
 import csv, datetime as dt, json, os, time
 
-VERSION = '0.15.0'
+VERSION = '0.16.0'
 REQUEST_HEX = 'aa17e8000000001b'
 PERIOD = 2.0               # сек между две заявки (прави ги Kotlin)
 SILENT = 15.0              # сек без отговор -> "няма данни от пръстена"
@@ -29,7 +29,7 @@ def start(out_dir, record):
     stop(); S.clear(); now = time.time()
     S.update(t0=now, events=[], files=[], record=bool(record), last=None, cur=None, n=0, sum=0, min=None, lt90=0.0, lt48=0, pulse_sum=0,
              win=[], drop={3: None, 4: None}, drops={3: 0, 4: 0}, low_t=None, low_on=False, off=False, gone=False, worn_sec=0.0,
-             series=[], pseries=[], sb=None, battery=-1, err='')
+             series=[], pseries=[], sb=None, battery=-1, err='', ck='ask', ib=b'', clock_diff=None)
     if record:
         stamp = dt.datetime.fromtimestamp(now).strftime('%Y%m%d_%H%M%S')
         day = os.path.join(out_dir, dt.datetime.fromtimestamp(now).strftime('%Y-%m-%d')); os.makedirs(day, exist_ok=True)
@@ -63,7 +63,9 @@ def _event(t, kind, detail=''):
 
 
 def note(kind, detail=''):
-    if 't0' in S: _event(time.time(), kind, detail)
+    if 't0' in S:
+        _event(time.time(), kind, detail)
+        if kind == 'O2Ring' and detail.startswith('свързан'): S['ck'] = 'ask'     # при всяко свързване: проверка на часовника
 
 
 def reconnect():
@@ -71,8 +73,61 @@ def reconnect():
     if 't0' in S: S['win'] = []; S['drop'] = {3: None, 4: None}; S['low_t'] = None
 
 
+# ---------- часовникът на пръстена ----------
+# При всяко свързване се пита пръстенът за настройките му (команда 0x14, отговор JSON с CurTIME и CurBAT).
+# Ако часовникът му се разминава с телефона с повече от CLOCK_TOL секунди, се сверява (команда 0x16, SetTIME)
+# и се пита пак за потвърждение. Нашите файлове винаги са по часовника на телефона; часовникът на пръстена
+# важи за записите, които той пази сам (ViHealth). Пакет: AA, команда, ~команда, блок (2), дължина (2), данни, CRC-8.
+CLOCK_TOL = 30
+TIME_FORMAT = '%Y-%m-%d,%H:%M:%S'
+
+
+def _crc8(bs):
+    c = 0
+    for b in bs:
+        c ^= b
+        for _ in range(8): c = ((c << 1) ^ 7) & 255 if c & 128 else (c << 1) & 255
+    return c
+
+
+def _pkt(cmd, data=b''):
+    head = bytes([0xAA, cmd, cmd ^ 0xFF, 0, 0, len(data) & 255, len(data) >> 8]) + data
+    return (head + bytes([_crc8(head)])).hex()
+
+
 def request():
+    """Какво да се прати на пръстена сега: обикновено искане за показанията; при свързване - проверка на часовника."""
+    st = S.get('ck'); now = time.time()
+    if st in ('wait', 'wait2'):                              # до следващото искане не е дошъл цял отговор
+        S['ck'] = 'done'; _event(now, 'часовникът на пръстена не е проверен', 'няма отговор')
+    elif st in ('ask', 'ask2'):
+        S['ck'] = 'wait' if st == 'ask' else 'wait2'; S['ib'] = b''
+        return _pkt(0x14)
+    elif st == 'set':
+        S['ck'] = 'ask2'
+        return _pkt(0x16, ('{"SetTIME":"%s"}' % dt.datetime.fromtimestamp(now).strftime(TIME_FORMAT)).encode('ascii'))
     return REQUEST_HEX
+
+
+def _info(payload, t, st):
+    try:
+        cfg = json.loads(payload.decode('ascii', 'ignore').rstrip(' \t\r\n\0'))
+        diff = int(round(dt.datetime.strptime(cfg['CurTIME'], TIME_FORMAT).timestamp() - t))
+    except Exception:
+        S['ck'] = 'done'; _event(t, 'часовникът на пръстена не е проверен', 'неразбран отговор'); return
+    S['clock_diff'] = diff
+    try:
+        b = int(str(cfg.get('CurBAT', '')).strip('% '))
+        if 0 <= b <= 100: S['battery'] = b
+    except Exception: pass
+    if abs(diff) <= CLOCK_TOL:
+        S['ck'] = 'done'
+        if st == 'wait2': _event(t, 'часовникът на пръстена е сверен', 'остава %+d сек' % diff)
+        elif not S.get('ck_ok'): S['ck_ok'] = True; _event(t, 'часовникът на пръстена е верен', '%+d сек спрямо телефона' % diff)
+    elif st == 'wait':
+        S['ck'] = 'set'; _event(t, 'часовникът на пръстена се разминава', '%+d сек спрямо телефона - сверявам го' % diff)
+    else:
+        S['ck'] = 'done'; _event(t, 'часовникът на пръстена не се свери', 'още %+d сек - свери го от ViHealth' % diff)
 
 
 def events_all():
@@ -87,6 +142,16 @@ def parse(data):
 
 def feed_packet(hexdata, t):
     if 't0' not in S: return ''
+    st = S.get('ck')
+    if st in ('wait', 'wait2'):                              # отговорът с настройките идва на парчета по 20 байта
+        try: d = bytes.fromhex(hexdata)
+        except Exception: return ''
+        if not S['ib'] and (not d or d[0] != 0x55): return ''
+        S['ib'] += d
+        if len(S['ib']) >= 7:
+            want = 8 + S['ib'][5] + (S['ib'][6] << 8)
+            if len(S['ib']) >= want: _info(S['ib'][7:want - 1], t, st)
+        return ''
     try: r = parse(bytes.fromhex(hexdata))
     except Exception: r = None
     if r is None: return ''                                 # продължение на пакет или друг отговор
@@ -157,7 +222,7 @@ def state():
     ev = [[dt.datetime.fromtimestamp(t).strftime('%H:%M'), k, d] for t, k, d in S['events'][-6:]][::-1]
     out = dict(ready=True, source='o2', version=VERSION, record=S['record'], bytes=size, elapsed=int(now - S['t0']),
                spo2=(c or {}).get('spo2'), pulse=(c or {}).get('pulse'), motion=(c or {}).get('motion'), pi=(c or {}).get('pi'),
-               calibrating=bool(c and c.get('calib')), worn=not S['off'], battery=S['battery'],
+               calibrating=bool(c and c.get('calib')), worn=not S['off'], battery=S['battery'], clock_diff=S.get('clock_diff'), clock_state=S.get('ck'),
                mean=(round(S['sum'] / n, 1) if n else None), min=S['min'], sec_lt90=int(S['lt90']), worn_min=int(S['worn_sec'] / 60),
                odi4=(round(S['drops'][4] / hours, 1) if hours >= 0.25 else None), odi3=(round(S['drops'][3] / hours, 1) if hours >= 0.25 else None),
                drops4=S['drops'][4], drops3=S['drops'][3], pulse_mean=(int(round(S['pulse_sum'] / n)) if n else None),

@@ -63,6 +63,8 @@ class EcgService : Service() {
         @Volatile var o2FilesJson: String = "[]"
         @Volatile var o2EventsJson: String = "[]"
         const val ACTION_O2_ON = "bg.novacom.polarh10.O2_ON"
+        const val ACTION_MARK = "bg.novacom.polarh10.MARK"
+        const val MARK = "отбелязано от мен"
         const val ACTION_O2_OFF = "bg.novacom.polarh10.O2_OFF"
         const val ACTION_MS_ON = "bg.novacom.polarh10.MS_ON"
         const val ACTION_MS_OFF = "bg.novacom.polarh10.MS_OFF"
@@ -425,6 +427,7 @@ class EcgService : Service() {
             ACTION_MS_OFF -> stopMs()
             ACTION_O2_ON -> startO2()
             ACTION_O2_OFF -> stopO2()
+            ACTION_MARK -> h.post { for (b in listOf(bridge, bridgeMs, bridgeO2)) try { b?.callAttr("note", MARK, "") } catch (_: Throwable) { } }
         }
         return START_STICKY
     }

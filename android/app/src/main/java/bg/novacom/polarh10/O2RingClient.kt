@@ -184,16 +184,33 @@ class O2RingClient(private val ctx: Context, private val py: Handler, private va
         if (stopped || !connected) return
         val g = gatt; val c = wr
         if (g != null && c != null && request.isNotEmpty()) {
-            try {
-                @Suppress("DEPRECATION")
-                run {
-                    c.writeType = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                    c.value = request; g.writeCharacteristic(c)
-                }
-            } catch (_: Throwable) { }
             if (System.currentTimeMillis() - lastData > 30000) { dropped(g, "пръстенът не отговаря - свързвам се наново"); return }
+            // Какво да се прати решава мостът: обикновено искане за показанията, при свързване - проверка и сверяване на часовника.
+            py.post {
+                var req = request
+                try {
+                    val hex = bridge()?.callAttr("request")?.toString()
+                    if (hex != null && hex.length >= 16) req = ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+                } catch (_: Throwable) { }
+                main.post { write(req, 0) }
+            }
         }
         main.postDelayed({ poll() }, PERIOD_MS)
+    }
+
+    /** Праща на парчета по 20 байта (толкова минава в едно писане); дългото искане за часовника е 41 байта. */
+    private fun write(data: ByteArray, from: Int) {
+        if (stopped || !connected || from >= data.size) return
+        val g = gatt ?: return; val c = wr ?: return
+        val end = minOf(data.size, from + 20)
+        try {
+            @Suppress("DEPRECATION")
+            run {
+                c.writeType = if (noResponse) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                c.value = data.copyOfRange(from, end); g.writeCharacteristic(c)
+            }
+        } catch (_: Throwable) { }
+        if (end < data.size) main.postDelayed({ write(data, end) }, 150)
     }
 
     private fun packet(v: ByteArray) {
