@@ -64,6 +64,7 @@ class EcgService : Service() {
         @Volatile var o2EventsJson: String = "[]"
         const val ACTION_O2_ON = "bg.novacom.polarh10.O2_ON"
         const val ACTION_MARK = "bg.novacom.polarh10.MARK"
+        const val ACTION_CLOCK = "bg.novacom.polarh10.CLOCK"
         const val MARK = "отбелязано от мен"
         const val ACTION_O2_OFF = "bg.novacom.polarh10.O2_OFF"
         const val ACTION_MS_ON = "bg.novacom.polarh10.MS_ON"
@@ -427,6 +428,7 @@ class EcgService : Service() {
             ACTION_MS_OFF -> stopMs()
             ACTION_O2_ON -> startO2()
             ACTION_O2_OFF -> stopO2()
+            ACTION_CLOCK -> { val d = intent?.getIntExtra("diff", 0) ?: 0; h.post { try { bridge?.callAttr("note", "часовникът на телефона се разминава", (if (d >= 0) "+" else "") + d + " сек спрямо интернет") } catch (_: Throwable) { } } }
             ACTION_MARK -> h.post { for (b in listOf(bridge, bridgeMs, bridgeO2)) try { b?.callAttr("note", MARK, "") } catch (_: Throwable) { } }
         }
         return START_STICKY
