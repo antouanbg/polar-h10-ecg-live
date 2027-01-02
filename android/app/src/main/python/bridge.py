@@ -3,7 +3,7 @@
 import csv, datetime as dt, json, math, os, statistics, time
 import ecg_live as E
 
-VERSION = '0.9.1'
+VERSION = '0.9.2'
 HZ = E.HZ
 PREFIX = 'PolarH10'                 # начало на името на файловете; второто копие на моста (bridge_ms) го сменя на Movesense
 S = {}
@@ -151,6 +151,7 @@ def feed(samples, t_last):
     if 'live' not in S: return
     x = [int(v) for v in samples]; n = len(x)
     if not n: return
+    S['ecg_last'] = time.time()
     # Часът на пристигане на пакета трепти с десетки милисекунди. Пробите са равномерни (130 в секунда), затова
     # времето върви по техния брой и само леко се придърпва към часовника; при прекъсване започва наново.
     prev = S.get('t_last'); exp = None if prev is None else prev + n / HZ
@@ -198,8 +199,37 @@ def feed_acc(xs, ys, zs, t_last):
 def set_motion(sd, t_last):
     """Само движение, без поза (за сензор, чието положение върху тялото не е известно)."""
     if 'live' not in S: return
+    S['acc_last'] = time.time()
     S['move'] = float(sd); S['pose'] = ''; S['live'].set_motion(t_last, float(sd))
     if 'f_acc' in S: S['f_acc'][1].writerow([_ts(t_last), '', '', '', '%.1f' % sd, ''])
+
+
+ECG_SILENT = 15.0      # сек без ЕКГ проби -> "няма ЕКГ поток"
+ACC_SILENT = 60.0      # сек без данни от акселерометъра -> "няма акселерометър"
+
+
+def _streams(now):
+    """Проверка в реално време дали идват и двата потока от сензора (вика се всяка секунда от state()).
+    При изчезване и при връщане се записва събитие; връща текст за екрана (празен, ако всичко идва)."""
+    t0 = S['t0']; warn = []
+    for key, last, silent, grace, gone, back, what in (
+            ('ecg_gone', S.get('ecg_last'), ECG_SILENT, 30.0, 'няма ЕКГ поток', 'ЕКГ потокът се върна', 'ЕКГ'),
+            ('acc_gone', S.get('acc_last'), ACC_SILENT, 90.0, 'няма акселерометър', 'акселерометърът се върна', 'акселерометър')):
+        age = now - (last if last is not None else t0); missing = age > (silent if last is not None else grace)
+        if key == 'acc_gone' and S.get('ecg_gone'): missing = bool(S.get(key))      # без ЕКГ сензорът го няма изобщо: едно съобщение стига
+        if missing and not S.get(key):
+            S[key] = True
+            _event(now, gone, ('от сензора не идват %s данни от %d сек' % (what, age)) + ('' if last is not None else ' (от началото на записа)') +
+                   ('; ударите не се броят' if key == 'ecg_gone' else '; няма поза и движение, ЕКГ се записва'))
+        elif not missing and S.get(key):
+            S[key] = False; _event(now, back, 'данните идват отново')
+        if S.get(key): warn.append('НЯМА %s ОТ %s' % (what.upper(), _dur(age)))
+    return ' · '.join(warn)
+
+
+def _dur(sec):
+    sec = int(sec)
+    return '%d СЕК' % sec if sec < 120 else ('%d МИН' % (sec // 60) if sec < 7200 else '%d Ч %02d МИН' % (sec // 3600, sec % 3600 // 60))
 
 
 def state():
@@ -213,8 +243,8 @@ def state():
     tail = [int(q) for q in L.buf[-int(6 * HZ):]] if len(L.buf) else []
     ev = [[dt.datetime.fromtimestamp(t).strftime('%H:%M'), k, d] for t, k, d in S['events'][-6:]][::-1]
     w5 = L.w5.pct(); w60 = L.w60.pct()
-    now = time.time()                                       # ЕКГ идва, а акселерометърът мълчи над минута: позата не се показва като вярна
-    no_acc = S['samples'] > 0 and now - S['t0'] > 90 and (S.get('acc_last') is None or now - S['acc_last'] > 60)
+    now = time.time(); warn = _streams(now)                 # липсващ поток: събитие и надпис; позата не се показва като вярна
+    no_acc = bool(S.get('acc_gone'))
     try: size = os.path.getsize(S['files'][0]) if S.get('files') else 0
     except Exception: size = 0
     out = dict(ready=True, version=VERSION, bytes=size, elapsed=int(time.time() - S['t0']), samples=S['samples'], record=S['record'],
@@ -225,6 +255,6 @@ def state():
                qtc=(int(L.iv['qtc_fridericia']) if L.iv else None), ront=int(L.ront),
                ront_recent=bool(L.ront_t is not None and L.last_t is not None and L.last_t - L.ront_t < 60),
                qt_margin=(int(round(L.cpl_sum / L.cpl_n)) if L.cpl_n else None), qt_margin_min=(int(round(L.cpl_min)) if L.cpl_n else None), af=bool(L.af_on), vf=bool(L.vf_on),
-               strap=strap, strap_level=int(lvl), pose=('няма акселерометър' if no_acc else S['pose']), move=(0 if no_acc else round(S['move'], 0)), acc_ok=not no_acc, gaps=S['gaps'], events=ev, ecg=tail, err=S['err'],
+               strap=strap, strap_level=int(lvl), pose=('няма акселерометър' if no_acc else S['pose']), move=(0 if no_acc else round(S['move'], 0)), acc_ok=not no_acc, ecg_ok=not S.get('ecg_gone'), streams_warn=warn, gaps=S['gaps'], events=ev, ecg=tail, err=S['err'],
                model=bool(E.MODEL), hr=S['hr'], hw=S['hw'], hr_step=int(HR_STEP))
     return json.dumps(out, ensure_ascii=False)

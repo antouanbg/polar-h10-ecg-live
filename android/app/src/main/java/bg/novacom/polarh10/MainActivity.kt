@@ -459,7 +459,7 @@ class MainActivity : Activity() {
         vConn.text = ((if (msView) "MOVESENSE: " else "") + cConn + bat).uppercase()
         vConn.setTextColor(if (cConn.startsWith("свързан")) G else Y)
         if (!o.optBoolean("ready", false)) {
-            vVer.text = "ВЕРСИЯ 0.9.1 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
+            vVer.text = "ВЕРСИЯ 0.9.2 · " + (if (EcgService.running) "ПОДГОТОВКА ..." else "СПРЯНО")
             return
         }
         val el = o.optInt("elapsed"); val err = o.optString("err", "")
@@ -469,6 +469,11 @@ class MainActivity : Activity() {
         vStrap.text = o.optString("strap").uppercase(); vStrap.setTextColor(if (lvl == 0) G else if (lvl == 1) Y else RED)
         val pose = o.optString("pose")
         vPose.text = if (pose.isEmpty()) "-" else pose.uppercase()
+        // Липсващ поток от който и да е включен сензор се пише на реда "ВРЪЗКА", в червено, независимо кой сензор се гледа.
+        val w1 = try { JSONObject(EcgService.stateJson).optString("streams_warn") } catch (_: Throwable) { "" }
+        val w2 = if (EcgService.msEnabled) (try { JSONObject(EcgService.msStateJson).optString("streams_warn") } catch (_: Throwable) { "" }) else ""
+        val warn = listOf(if (w1.isNotEmpty()) "POLAR H10: $w1" else "", if (w2.isNotEmpty()) "MOVESENSE: $w2" else "").filter { it.isNotEmpty() }.joinToString("\n")
+        if (warn.isNotEmpty()) { vConn.text = "● $warn"; vConn.setTextColor(RED) }
         val bad = o.optBoolean("bad_signal")
         if (bad) { vPulse.text = "-"; vPulse.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 40f); vPulse.setTextColor(Y) }
         else if (o.optBoolean("ront_recent")) {              // числото остава видимо, за да не изглежда екранът застинал
