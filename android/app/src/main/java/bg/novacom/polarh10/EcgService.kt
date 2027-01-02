@@ -65,6 +65,7 @@ class EcgService : Service() {
     private var ecgD: Disposable? = null
     private var accD: Disposable? = null
     private var ecgAt = 0L            // кога за последно дойдоха ЕКГ проби (ms)
+    private var batLogAt = 0L
     private var accAt = 0L            // кога за последно дойдоха данни от акселерометъра (ms)
     private var accWarned = false     // вече е записано събитие, че акселерометърът липсва
     private var accWatching = false
@@ -311,6 +312,9 @@ class EcgService : Service() {
 
     private fun setBattery(level: Int) {
         if (level < 0 || level > 100) return
+        // В записа остава ред при всяка промяна и поне веднъж на час - за да се вижда дали числото наистина се чете.
+        val nowMs = System.currentTimeMillis()
+        if (level != battery || nowMs - batLogAt > 3600_000L) { batLogAt = nowMs; py("note", "батерия", "$level% (прочетено от колана)") }
         battery = level
         batteryAt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
     }
